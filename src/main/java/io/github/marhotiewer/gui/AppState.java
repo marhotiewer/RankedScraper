@@ -1,6 +1,11 @@
 package io.github.marhotiewer.gui;
 
+import io.github.marhotiewer.Platform;
+import io.github.marhotiewer.PlayerProfile;
+import io.github.marhotiewer.PlayerScore;
 import io.github.marhotiewer.RankedSong;
+import io.github.marhotiewer.ScoreBook;
+import io.github.marhotiewer.ScoreCache;
 import io.github.marhotiewer.SongFilter;
 import io.github.marhotiewer.SongLibrary;
 import io.github.marhotiewer.TransferMonitor;
@@ -34,7 +39,7 @@ final class AppState {
         }
     }
 
-    enum Change { SONGS, LIBRARY, STATUS, JOB, DOWNLOADS }
+    enum Change { SONGS, LIBRARY, STATUS, JOB, DOWNLOADS, SCORES }
 
     @FunctionalInterface
     interface Listener {
@@ -77,6 +82,10 @@ final class AppState {
     private int batchDone;
 
     private Job job;
+
+    private ScoreBook scores = ScoreBook.EMPTY;
+    private final Map<Platform, PlayerProfile> profiles = new java.util.EnumMap<>(Platform.class);
+    private final Map<Platform, Instant> scoresFetchedAt = new java.util.EnumMap<>(Platform.class);
 
     void addListener(Listener l) {
         listeners.add(l);
@@ -263,6 +272,44 @@ final class AppState {
         int n = 0;
         for (RankedSong s : songs) if (status(s) == status) n++;
         return n;
+    }
+
+    // ---------------------------------------------------------------- player scores
+
+    /**
+     * The linked players' scores. Only platforms in linked count; entries for other platforms
+     * (e.g. an account just unlinked) are ignored.
+     */
+    void setScores(Map<Platform, ScoreCache.Entry> entries, java.util.Set<Platform> linked) {
+        profiles.clear();
+        scoresFetchedAt.clear();
+        List<PlayerScore> all = new ArrayList<>();
+        for (Map.Entry<Platform, ScoreCache.Entry> e : entries.entrySet()) {
+            if (!linked.contains(e.getKey())) continue;
+            profiles.put(e.getKey(), e.getValue().profile());
+            scoresFetchedAt.put(e.getKey(), e.getValue().fetchedAt());
+            all.addAll(e.getValue().scores());
+        }
+        scores = linked.isEmpty() ? ScoreBook.EMPTY : new ScoreBook(linked, all);
+        fire(Change.SCORES);
+    }
+
+    ScoreBook scores() {
+        return scores;
+    }
+
+    /** True when at least one account is linked. */
+    boolean hasAccounts() {
+        return !scores.isEmpty();
+    }
+
+    /** The linked player's profile on this platform, or null (not linked, or not fetched yet). */
+    PlayerProfile profile(Platform p) {
+        return profiles.get(p);
+    }
+
+    Instant scoresFetchedAt(Platform p) {
+        return scoresFetchedAt.get(p);
     }
 
     // ---------------------------------------------------------------- job

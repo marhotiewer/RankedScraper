@@ -44,6 +44,16 @@ from the command line.
 - Download the selection or everything shown, or export it as a Beat Saber playlist (`.bplist`) or a CSV spreadsheet.
 - Right-click to open the folder, copy the `!bsr` request command or hash, or open the map on BeatSaver, ScoreSaber or BeatLeader.
 
+**Your scores** (Settings → Accounts)
+- Link your ScoreSaber and BeatLeader accounts: search by name, paste your profile link or ID, or
+  press *Use my Steam account*. Scores are public, so no password or login is needed. Your
+  ScoreSaber and BeatLeader IDs can differ, so each platform has its own account.
+- Browse gets *Your acc* and *Your PP* columns (with a full-combo tag) and filters: *Played*,
+  *Not played*, *Not full combo*, *Unplayed difficulties* and *Accuracy below X %*.
+- Song details show your accuracy, PP, rank and result on every ranked difficulty.
+- The Overview shows your rank, country rank, PP, average accuracy, ranked plays and full combos per platform.
+- Scores are saved, so they show instantly, and are read again with every sync.
+
 **Downloads**
 - Live download speed, time left, and a progress bar per map.
 - 1 to 8 downloads at a time, adjustable in Settings.
@@ -97,6 +107,9 @@ java -jar RankedScraper.jar -d "D:/Beat Saber/Beat Saber_Data/CustomLevels"
 | `--csv <file>`          | also write a CSV of every matching ranked map                        |
 | `--offline`             | use the ranked list from the last sync instead of fetching it        |
 | `--no-cache`            | hash every song folder again instead of using the hash cache         |
+| `--ss-player <id>`      | your ScoreSaber player ID or profile link                            |
+| `--bl-player <id>`      | your BeatLeader player ID or profile link                            |
+| `--unplayed`            | only maps you have not played (needs `--ss-player` or `--bl-player`) |
 | `-v`, `--version`       | show the version                                                     |
 | `-h`, `--help`          | show help                                                            |
 
@@ -105,6 +118,7 @@ Examples:
 ```
 java -jar RankedScraper.jar --platform ss --min-stars 8 --dry-run
 java -jar RankedScraper.jar --playlist "D:/Beat Saber/Playlists/ranked.bplist" -n
+java -jar RankedScraper.jar --ss-player https://scoresaber.com/u/76561198000000000 --unplayed --min-stars 10
 ```
 
 Exit code: `0` success, `1` an error occurred or a download failed, `2` invalid arguments.
@@ -149,6 +163,9 @@ The engine is a set of small, self-contained classes in `io.github.marhotiewer`:
 | `RankedSongScraper`   | ranked maps from ScoreSaber and BeatLeader, with stars per difficulty | Jackson, `RankedSong`         |
 | `RankedSong`, `RankedDifficulty`, `Platform` | the ranked map model                        | nothing                           |
 | `SongFilter`          | filter ranked maps by text, platform and star range               | `RankedSong`                      |
+| `PlayerApi`           | find players, read a profile and every ranked score (no login)    | Jackson                           |
+| `ScoreBook`           | match scores to ranked maps: per-map stats and "your scores" filters | `RankedSong`, `PlayerScore`    |
+| `ScoreCache`          | save and load players' scores as JSON                             | Jackson                           |
 | `RankedListCache`     | save and load a ranked list as JSON                               | Jackson, `RankedSong`             |
 | `PlaylistWriter`      | write a `.bplist` playlist with a generated cover                 | Jackson, `RankedSong`             |
 | `CsvExporter`         | write ranked maps as CSV                                          | `RankedSong`                      |

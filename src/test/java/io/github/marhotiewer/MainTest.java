@@ -50,6 +50,20 @@ class MainTest {
     }
 
     @Test
+    void playerOptions() throws Exception {
+        Main.Options o = Main.parseArgs(new String[]{"--ss-player", "https://scoresaber.com/u/2429129807113296",
+                "--bl-player", "76561198166061709", "--unplayed"});
+        assertEquals("2429129807113296", o.players().get(Platform.SCORESABER));
+        assertEquals("76561198166061709", o.players().get(Platform.BEATLEADER));
+        assertTrue(o.unplayed());
+        assertTrue(Main.parseArgs(new String[]{"-n"}).players().isEmpty());
+        assertThrows(Main.UsageException.class, () -> Main.parseArgs(new String[]{"--unplayed"}), "needs a player");
+        assertThrows(Main.UsageException.class, () -> Main.parseArgs(new String[]{"--ss-player", "Taichi"}), "a name is not an id");
+        assertThrows(Main.UsageException.class, () -> Main.parseArgs(new String[]{"--bl-player", "76561198166061709",
+                "--bl-player", "76561198166061710"}));
+    }
+
+    @Test
     void helpAndVersionWin() throws Exception {
         assertEquals(Main.Action.HELP, Main.parseArgs(new String[]{"-v", "--help"}).action());
         assertEquals(Main.Action.VERSION, Main.parseArgs(new String[]{"--version"}).action());

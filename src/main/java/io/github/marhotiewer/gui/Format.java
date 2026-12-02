@@ -81,6 +81,11 @@ final class Format {
         return m / 60 + " h " + m % 60 + " min";
     }
 
+    /** 0.957926 → "95.79%", unknown (negative) → "–" */
+    static String accuracy(double fraction) {
+        return fraction < 0 ? "–" : String.format(Locale.ROOT, "%.2f%%", fraction * 100);
+    }
+
     /** 0.0046 → "0.5%", 0.123 → "12%", 1 → "100%"; never rounds a partial value to 0% or 100%. */
     static String percent(double fraction) {
         double p = Math.clamp(fraction, 0, 1) * 100;

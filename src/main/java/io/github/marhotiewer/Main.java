@@ -46,6 +46,11 @@ public class Main {
                   --min-stars <n>     only maps with a ranked difficulty of at least n stars
                   --max-stars <n>     only maps with a ranked difficulty of at most n stars
               -s, --search <text>     only maps whose name, artist, mapper or key contain the words
+                  --unplayed          only maps you have not played (needs --ss-player or --bl-player)
+
+            Your scores:
+                  --ss-player <id>    your ScoreSaber player ID or profile link
+                  --bl-player <id>    your BeatLeader player ID or profile link
 
             What to do:
               -n, --dry-run           only list the missing maps, download nothing
@@ -72,7 +77,8 @@ public class Main {
 
     /** Parsed command line. songsDir is null when it should be auto-detected. */
     record Options(Path songsDir, boolean dryRun, SongFilter filter, int parallel, Path playlist, Path csv,
-                   boolean offline, boolean useHashCache, Action action) { }
+                   boolean offline, boolean useHashCache, Action action, Map<Platform, String> players, boolean unplayed) {
+    }
 
     enum Action { RUN, HELP, VERSION, DETECT }
 
@@ -190,6 +196,8 @@ public class Main {
         Path playlist = null;
         Path csv = null;
         Action action = Action.RUN;
+        Map<Platform, String> players = new java.util.EnumMap<>(Platform.class);
+        boolean unplayed = false;
 
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
@@ -204,6 +212,14 @@ public class Main {
                 case "-n", "--dry-run" -> dryRun = true;
                 case "--offline" -> offline = true;
                 case "--no-cache" -> useHashCache = false;
+                case "--unplayed" -> unplayed = true;
+                case "--ss-player", "--bl-player" -> {
+                    Platform platform = arg.startsWith("--ss") ? Platform.SCORESABER : Platform.BEATLEADER;
+                    String v = value(args, i++);
+                    String id = PlayerApi.extractId(v).orElseThrow(() ->
+                            new UsageException(arg + " needs a player ID or profile link, not: " + v));
+                    if (players.put(platform, id) != null) throw new UsageException(arg + " given more than once");
+                }
                 case "-d", "--dir" -> {
                     if (songsDir != null) throw new UsageException("Songs folder given more than once");
                     songsDir = toPath(value(args, i++), "Songs folder");
@@ -230,11 +246,13 @@ public class Main {
         }
 
         if (minStars > maxStars) throw new UsageException("--min-stars is higher than --max-stars");
+        if (unplayed && players.isEmpty()) throw new UsageException("--unplayed needs --ss-player or --bl-player");
         if (action == Action.RUN && songsDir != null && !Files.isDirectory(songsDir)) {
             throw new UsageException("Not an existing folder: " + songsDir);
         }
         SongFilter filter = new SongFilter(search, scope, minStars, maxStars);
-        return new Options(songsDir, dryRun, filter, parallel, playlist, csv, offline, useHashCache, action);
+        return new Options(songsDir, dryRun, filter, parallel, playlist, csv, offline, useHashCache, action,
+                Map.copyOf(players), unplayed);
     }
 
     /** The value after an option, e.g. the folder after -d. */
@@ -282,6 +300,13 @@ public class Main {
         if (matching.size() != ranked.size()) {
             out.printf("Your filter matches %d of the %d ranked maps.%n%n", matching.size(), ranked.size());
         }
+        if (!options.players().isEmpty()) {
+            ScoreBook book = readScores(options.players());
+            if (options.unplayed()) {
+                matching = matching.stream().filter(s -> !book.stats(s).isPlayed()).toList();
+                out.printf("Of those, you have not played %d.%n%n", matching.size());
+            }
+        }
 
         SongLibrary library = scan(songsDir, options.useHashCache());
         List<RankedSong> missing = matching.stream().filter(s -> !library.contains(s.hash())).toList();
@@ -303,6 +328,31 @@ public class Main {
             return EXIT_OK;
         }
         return download(missing, songsDir, options.parallel());
+    }
+
+    /** Reads the players' ranked scores and prints a short summary of each. */
+    private ScoreBook readScores(Map<Platform, String> players) throws IOException, InterruptedException {
+        List<PlayerScore> all = new java.util.ArrayList<>();
+        try (PlayerApi api = new PlayerApi()) {
+            for (Platform p : Platform.values()) {
+                String id = players.get(p);
+                if (id == null) continue;
+                PlayerProfile profile;
+                try {
+                    profile = api.profile(p, id);
+                } catch (java.io.FileNotFoundException e) {
+                    throw new IOException("No " + p.displayName() + " player with ID " + id);
+                }
+                out.print("Reading " + profile.name() + "'s " + p.displayName() + " scores...");
+                List<PlayerScore> scores = api.rankedScores(p, profile.id(),
+                        (read, total) -> out.printf("\rReading %s's %s scores... %d", profile.name(), p.displayName(), read));
+                all.addAll(scores);
+                out.printf("%n%s: rank #%d, %.0f pp, %d ranked scores, %.2f%% average accuracy%n",
+                        p.displayName(), profile.rank(), profile.pp(), scores.size(), profile.averageRankedAccuracy() * 100);
+            }
+        }
+        out.println();
+        return new ScoreBook(players.keySet(), all);
     }
 
     private List<RankedSong> loadCached() throws IOException {

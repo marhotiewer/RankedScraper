@@ -4,7 +4,11 @@ import io.github.marhotiewer.AppPaths;
 import io.github.marhotiewer.BeatSaberLocator;
 import io.github.marhotiewer.HashCache;
 import io.github.marhotiewer.Platform;
+import io.github.marhotiewer.PlayerApi;
+import io.github.marhotiewer.PlayerProfile;
+import io.github.marhotiewer.PlayerScore;
 import io.github.marhotiewer.PlaylistWriter;
+import io.github.marhotiewer.ScoreCache;
 import io.github.marhotiewer.RankedListCache;
 import io.github.marhotiewer.RankedSong;
 import io.github.marhotiewer.RankedSongScraper;
@@ -21,7 +25,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +62,8 @@ final class Controller {
     private final HashCache hashCache = HashCache.load(AppPaths.hashCacheFile());
 
     private Thread worker; // only touched on the Swing thread
+    /** The linked players' saved scores per platform; Swing thread only. */
+    private final Map<Platform, ScoreCache.Entry> scoreEntries = new EnumMap<>(Platform.class);
 
     Controller(AppState state, Settings settings, ActivityLog log, Notifier notifier) {
         this.state = state;
@@ -91,9 +99,20 @@ final class Controller {
                 log.info("Loaded the ranked list from " + Format.ago(s.fetchedAt()) + ": "
                         + Format.plural(s.songs().size(), "map", "maps"));
             }));
+            loadScores();
             if (onUi(state::songsDir) != null) scanNow();
             boolean stale = cached.isEmpty() || cached.get().fetchedAt().plus(STALE_AFTER).isBefore(Instant.now());
-            if (settings.autoSync() && stale) syncNow();
+            if (settings.autoSync() && stale) {
+                syncNow(); // includes the scores
+            } else {
+                // a linked account without saved scores (e.g. the cache was cleared): read them now
+                Set<Platform> missing = onUi(() -> {
+                    Set<Platform> set = EnumSet.noneOf(Platform.class);
+                    for (Platform p : settings.linkedPlatforms()) if (!scoreEntries.containsKey(p)) set.add(p);
+                    return set;
+                });
+                if (!missing.isEmpty()) scoresNow(missing);
+            }
         });
     }
 
@@ -157,6 +176,49 @@ final class Controller {
 
     void retryFailed() {
         download(state.failed());
+    }
+
+    // ---------------------------------------------------------------- accounts
+
+    /** Links the player's account on their platform and reads their scores. */
+    void linkAccount(PlayerProfile profile) {
+        Platform p = profile.platform();
+        linkAccountQuietly(profile);
+        if (busy()) {
+            notifier.notify(Toast.Kind.INFO, "Account linked", "Your scores are read at the next sync.");
+        } else {
+            run("Reading scores", () -> scoresNow(EnumSet.of(p)));
+        }
+    }
+
+    /** Links an account without reading its scores yet (call {@link #refreshScores()} after linking several). */
+    void linkAccountQuietly(PlayerProfile profile) {
+        Platform p = profile.platform();
+        settings.setPlayer(p, profile.id(), profile.name());
+        scoreEntries.remove(p);
+        state.setScores(scoreEntries, settings.linkedPlatforms());
+        log.info("Linked " + p.displayName() + " account " + profile.name() + " (" + profile.id() + ")");
+    }
+
+    void unlinkAccount(Platform p) {
+        settings.setPlayer(p, null, null);
+        scoreEntries.remove(p);
+        state.setScores(scoreEntries, settings.linkedPlatforms());
+        log.info("Removed the " + p.displayName() + " account");
+        Map<Platform, ScoreCache.Entry> snapshot = new EnumMap<>(scoreEntries);
+        Thread.ofVirtual().start(() -> {
+            try {
+                ScoreCache.save(AppPaths.scoresFile(), snapshot);
+            } catch (IOException e) {
+                ui(() -> log.warn("Could not save the scores: " + e.getMessage()));
+            }
+        });
+    }
+
+    /** Reads the linked players' scores again. */
+    void refreshScores() {
+        Set<Platform> linked = settings.linkedPlatforms();
+        if (!linked.isEmpty()) run("Reading scores", () -> scoresNow(linked));
     }
 
     /** Uses this songs folder from now on and scans it. */
@@ -245,6 +307,61 @@ final class Controller {
         });
         if (onUi(state::songsDir) != null) scanNow();
         writeAutoPlaylist();
+        Set<Platform> linked = onUi(settings::linkedPlatforms);
+        if (!linked.isEmpty()) scoresNow(linked);
+    }
+
+    /** Shows the saved scores of the linked accounts (those saved for another player are ignored). */
+    private void loadScores() throws InterruptedException {
+        Map<Platform, ScoreCache.Entry> saved = ScoreCache.load(AppPaths.scoresFile());
+        onUi(() -> {
+            for (Map.Entry<Platform, ScoreCache.Entry> e : saved.entrySet()) {
+                if (e.getValue().profile().id().equals(settings.playerId(e.getKey()))) scoreEntries.put(e.getKey(), e.getValue());
+            }
+            state.setScores(scoreEntries, settings.linkedPlatforms());
+            return null;
+        });
+    }
+
+    /**
+     * Reads the profile and every ranked score of the linked players on these platforms. A platform
+     * that fails keeps its previous scores and only gives a warning; cancelling stops everything.
+     */
+    private void scoresNow(Set<Platform> platforms) throws InterruptedException {
+        try (PlayerApi api = new PlayerApi()) {
+            for (Platform p : platforms) {
+                String id = onUi(() -> settings.playerId(p));
+                if (id == null) continue;
+                String title = "Reading your " + p.displayName() + " scores";
+                Job.post(state, title, "Profile", 0, 0);
+                try {
+                    PlayerProfile profile = api.profile(p, id);
+                    List<PlayerScore> scores = api.rankedScores(p, id, (read, total) ->
+                            Job.post(state, title, Format.count(read) + (total > read ? " of about " + Format.count(total) : "") + " scores",
+                                    read, Math.max(read, total)));
+                    ScoreCache.Entry entry = new ScoreCache.Entry(profile, Instant.now(), List.copyOf(scores));
+                    ui(() -> {
+                        if (!id.equals(settings.playerId(p))) return; // unlinked or changed meanwhile
+                        scoreEntries.put(p, entry);
+                        state.setScores(scoreEntries, settings.linkedPlatforms());
+                        log.success("Read " + Format.plural(scores.size(), "ranked " + p.displayName() + " score",
+                                "ranked " + p.displayName() + " scores") + " for " + profile.name());
+                    });
+                } catch (IOException e) {
+                    String message = describe(e);
+                    ui(() -> {
+                        log.warn("Could not read your " + p.displayName() + " scores: " + message);
+                        notifier.notify(Toast.Kind.WARNING, "Could not read your " + p.displayName() + " scores", message);
+                    });
+                }
+            }
+        }
+        Map<Platform, ScoreCache.Entry> snapshot = onUi(() -> new EnumMap<>(scoreEntries));
+        try {
+            ScoreCache.save(AppPaths.scoresFile(), snapshot);
+        } catch (IOException e) {
+            ui(() -> log.warn("Could not save the scores: " + e.getMessage()));
+        }
     }
 
     private void scanNow() throws IOException, InterruptedException {

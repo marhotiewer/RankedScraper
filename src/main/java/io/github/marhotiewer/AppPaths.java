@@ -45,6 +45,10 @@ public final class AppPaths {
         return dataDir().resolve("hash-cache.json");
     }
 
+    public static Path scoresFile() {
+        return dataDir().resolve("player-scores.json");
+    }
+
     public static Path coverCacheDir() {
         return dataDir().resolve("covers");
     }

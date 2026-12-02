@@ -1,6 +1,7 @@
 package io.github.marhotiewer.gui;
 
 import io.github.marhotiewer.Platform;
+import io.github.marhotiewer.PlayerScore;
 import io.github.marhotiewer.RankedDifficulty;
 import io.github.marhotiewer.RankedSong;
 
@@ -71,7 +72,7 @@ final class SongDetailsDialog extends JDialog {
 
         pack();
         setMinimumSize(new Dimension(px(640), getHeight()));
-        setSize(Math.max(getWidth(), px(720)), getHeight());
+        setSize(Math.max(getWidth(), px(ctx.state().hasAccounts() ? 860 : 720)), getHeight());
         setLocationRelativeTo(ctx.frame());
     }
 
@@ -153,7 +154,10 @@ final class SongDetailsDialog extends JDialog {
         c.anchor = GridBagConstraints.WEST;
         c.insets = new Insets(px(3), 0, px(3), px(SECTION));
         int y = 0;
-        String[] heads = {"Difficulty", "Mode", "Platform", "Stars", ""};
+        boolean scores = ctx.state().hasAccounts();
+        String[] heads = scores
+                ? new String[]{"Difficulty", "Mode", "Platform", "Stars", "Your acc", "PP", "Rank", "Result", ""}
+                : new String[]{"Difficulty", "Mode", "Platform", "Stars", ""};
         for (int i = 0; i < heads.length; i++) {
             c.gridx = i;
             c.gridy = y;
@@ -177,7 +181,38 @@ final class SongDetailsDialog extends JDialog {
             JLabel stars = new JLabel(Format.stars(d.stars()) + (d.stars() > 0 ? " ★" : ""));
             stars.setFont(Theme.font(Font.BOLD, 0));
             grid.add(stars, c);
-            c.gridx = 4;
+            int col = 4;
+            if (scores) {
+                PlayerScore score = ctx.state().scores().score(song, d);
+                boolean linked = ctx.state().scores().linked().contains(d.platform());
+                String none = linked ? "Not played" : "–";
+                JLabel acc = new JLabel(score == null ? none : Format.accuracy(score.accuracy()));
+                acc.setFont(Theme.font(score == null ? Font.PLAIN : Font.BOLD, 0));
+                if (score == null) acc.setForeground(Theme.dim());
+                c.gridx = col++;
+                grid.add(acc, c);
+                c.gridx = col++;
+                grid.add(score == null ? Widgets.dim("–") : new JLabel(score.pp() > 0 ? Format.count(Math.round(score.pp())) : "–"), c);
+                c.gridx = col++;
+                grid.add(score == null ? Widgets.dim("–") : new JLabel("#" + Format.count(score.rank())), c);
+                c.gridx = col++;
+                JComponent result;
+                if (score == null) {
+                    result = Widgets.dim("–");
+                } else if (score.fullCombo()) {
+                    result = new Widgets.Pill("Full combo", Theme.SUCCESS, 0);
+                } else {
+                    int misses = score.missedNotes() + score.badCuts();
+                    result = new Widgets.Pill(Format.plural(misses, "miss", "misses"), Theme.WARNING, 0);
+                }
+                if (score != null) {
+                    result.setToolTipText("<html>Set " + Format.date(score.timeSet())
+                            + (score.modifiers().isEmpty() ? "" : "<br>Modifiers: " + score.modifiers())
+                            + "<br>" + score.missedNotes() + " missed, " + score.badCuts() + " bad cuts</html>");
+                }
+                grid.add(result, c);
+            }
+            c.gridx = col;
             c.weightx = 1;
             if (!d.leaderboardId().isEmpty()) {
                 JButton lb = Widgets.flat("Leaderboard", Icons.of(Icons.Kind.LINK, 14),
@@ -192,7 +227,7 @@ final class SongDetailsDialog extends JDialog {
         scroll.setOpaque(false);
         scroll.getViewport().setOpaque(false);
         int rows = song.difficulties().size() + 1;
-        scroll.setPreferredSize(new Dimension(px(500), Math.min(px(36) * rows + px(8), px(260))));
+        scroll.setPreferredSize(new Dimension(px(500), Math.min(px(36) * rows + px(8), px(380))));
 
         Widgets.Card card = Widgets.card("Ranked difficulties", Widgets.dim(Format.plural(song.difficulties().size(), "leaderboard", "leaderboards")), scroll);
         return card;

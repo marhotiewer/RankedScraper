@@ -26,6 +26,52 @@ public final class BeatSaberLocator {
     private BeatSaberLocator() {
     }
 
+    /** A Steam account that has signed in on this computer. */
+    public record SteamAccount(String id, String name, boolean mostRecent) { }
+
+    private static final Pattern STEAM_USER = Pattern.compile("\"(7656\\d{13})\"\\s*\\{([^}]*)\\}");
+    private static final Pattern VDF_FIELD = Pattern.compile("\"(\\w+)\"\\s+\"((?:[^\"\\\\]|\\\\.)*)\"");
+
+    /**
+     * The Steam accounts that signed in on this computer (from Steam's loginusers.vdf), the most
+     * recent first. On ScoreSaber and BeatLeader a Steam player's id is their Steam id.
+     */
+    public static List<SteamAccount> steamAccounts() {
+        Set<String> seen = new LinkedHashSet<>();
+        List<SteamAccount> accounts = new ArrayList<>();
+        for (Path steam : steamRoots()) {
+            Path file = steam.resolve("config").resolve("loginusers.vdf");
+            try {
+                if (!Files.isRegularFile(file)) continue;
+                for (SteamAccount a : parseLoginUsers(Files.readString(file, StandardCharsets.UTF_8))) {
+                    if (seen.add(a.id())) accounts.add(a);
+                }
+            } catch (IOException | RuntimeException ignored) {
+                // unreadable: try the next Steam folder
+            }
+        }
+        accounts.sort((a, b) -> Boolean.compare(b.mostRecent(), a.mostRecent()));
+        return accounts;
+    }
+
+    /** The accounts in a loginusers.vdf file. */
+    static List<SteamAccount> parseLoginUsers(String vdf) {
+        List<SteamAccount> list = new ArrayList<>();
+        Matcher m = STEAM_USER.matcher(vdf);
+        while (m.find()) {
+            String name = "";
+            boolean recent = false;
+            Matcher f = VDF_FIELD.matcher(m.group(2));
+            while (f.find()) {
+                String value = f.group(2).replaceAll("\\\\(.)", "$1");
+                if (f.group(1).equalsIgnoreCase("PersonaName")) name = value;
+                if (f.group(1).equalsIgnoreCase("MostRecent")) recent = value.equals("1");
+            }
+            list.add(new SteamAccount(m.group(1), name, recent));
+        }
+        return list;
+    }
+
     /** The CustomLevels folders of every Beat Saber install found, most likely first. */
     public static List<Path> findSongFolders() {
         Set<Path> found = new LinkedHashSet<>();
@@ -68,27 +114,15 @@ public final class BeatSaberLocator {
     private static List<Path> candidateGameDirs() {
         Set<Path> games = new LinkedHashSet<>();
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        String home = System.getProperty("user.home", "");
-
-        List<Path> steamRoots = new ArrayList<>();
+        List<Path> steamRoots = steamRoots();
         if (os.contains("win")) {
-            addIfSet(steamRoots, System.getenv("ProgramFiles(x86)"), "Steam");
-            addIfSet(steamRoots, System.getenv("ProgramFiles"), "Steam");
             for (char drive = 'C'; drive <= 'Z'; drive++) {
                 Path root = Path.of(drive + ":\\");
                 if (!Files.isDirectory(root)) continue;
-                steamRoots.add(root.resolve("SteamLibrary"));
-                steamRoots.add(root.resolve("Steam"));
-                steamRoots.add(root.resolve("Program Files (x86)").resolve("Steam"));
                 games.add(root.resolve("Oculus Apps").resolve("Software").resolve("hyperbolic-magnetism-beat-saber"));
                 games.add(root.resolve("Program Files").resolve("Oculus").resolve("Software").resolve("Software")
                         .resolve("hyperbolic-magnetism-beat-saber"));
             }
-        } else if (!home.isEmpty()) {
-            steamRoots.add(Path.of(home, ".steam", "steam"));
-            steamRoots.add(Path.of(home, ".local", "share", "Steam"));
-            steamRoots.add(Path.of(home, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam"));
-            steamRoots.add(Path.of(home, "Library", "Application Support", "Steam"));
         }
 
         Set<Path> libraries = new LinkedHashSet<>(steamRoots);
@@ -104,6 +138,30 @@ public final class BeatSaberLocator {
         }
         for (Path library : libraries) games.add(library.resolve("steamapps").resolve("common").resolve("Beat Saber"));
         return new ArrayList<>(games);
+    }
+
+    /** Where Steam may be installed on this system. */
+    private static List<Path> steamRoots() {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        String home = System.getProperty("user.home", "");
+        List<Path> steamRoots = new ArrayList<>();
+        if (os.contains("win")) {
+            addIfSet(steamRoots, System.getenv("ProgramFiles(x86)"), "Steam");
+            addIfSet(steamRoots, System.getenv("ProgramFiles"), "Steam");
+            for (char drive = 'C'; drive <= 'Z'; drive++) {
+                Path root = Path.of(drive + ":\\");
+                if (!Files.isDirectory(root)) continue;
+                steamRoots.add(root.resolve("SteamLibrary"));
+                steamRoots.add(root.resolve("Steam"));
+                steamRoots.add(root.resolve("Program Files (x86)").resolve("Steam"));
+            }
+        } else if (!home.isEmpty()) {
+            steamRoots.add(Path.of(home, ".steam", "steam"));
+            steamRoots.add(Path.of(home, ".local", "share", "Steam"));
+            steamRoots.add(Path.of(home, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam"));
+            steamRoots.add(Path.of(home, "Library", "Application Support", "Steam"));
+        }
+        return steamRoots;
     }
 
     private static void addIfSet(List<Path> into, String base, String child) {

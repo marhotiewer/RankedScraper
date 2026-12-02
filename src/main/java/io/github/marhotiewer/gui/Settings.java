@@ -1,5 +1,6 @@
 package io.github.marhotiewer.gui;
 
+import io.github.marhotiewer.Platform;
 import io.github.marhotiewer.SongBatchDownloader;
 import io.github.marhotiewer.SongFilter;
 
@@ -43,6 +44,8 @@ final class Settings {
     private static final String ACCENT = "accent";
     private static final String AUTO_SYNC = "autoSync";
     private static final String AUTO_PLAYLIST = "autoPlaylist";
+    private static final String PLAYER = "player.";      // + platform name: the linked player id
+    private static final String PLAYER_NAME = "playerName.";
     private static final String WINDOW = "window";
     private static final String MAXIMIZED = "maximized";
 
@@ -142,6 +145,35 @@ final class Settings {
 
     void setAutoPlaylist(boolean on) {
         prefs.putBoolean(AUTO_PLAYLIST, on);
+    }
+
+    /** The linked player id on this platform, or null. */
+    String playerId(Platform platform) {
+        String id = prefs.get(PLAYER + platform.name(), "");
+        return id.isBlank() ? null : id;
+    }
+
+    /** The linked player's name as last seen ("" if none). */
+    String playerName(Platform platform) {
+        return prefs.get(PLAYER_NAME + platform.name(), "");
+    }
+
+    /** Links a player, or unlinks with null. */
+    void setPlayer(Platform platform, String id, String name) {
+        if (id == null || id.isBlank()) {
+            prefs.remove(PLAYER + platform.name());
+            prefs.remove(PLAYER_NAME + platform.name());
+        } else {
+            prefs.put(PLAYER + platform.name(), id);
+            prefs.put(PLAYER_NAME + platform.name(), name == null ? "" : name);
+        }
+    }
+
+    /** The platforms with a linked player. */
+    java.util.Set<Platform> linkedPlatforms() {
+        java.util.Set<Platform> set = java.util.EnumSet.noneOf(Platform.class);
+        for (Platform p : Platform.values()) if (playerId(p) != null) set.add(p);
+        return set;
     }
 
     /** The last window bounds (unscaled screen pixels), or null. */

@@ -1,14 +1,9 @@
 package io.github.marhotiewer;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -20,16 +15,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -78,11 +70,7 @@ public class RankedSongScraper {
 
     private static final int PAGE_SIZE = 50;
     private static final int MAX_PAGES = 1000;              // safety cap against endless loops
-    private static final int MAX_ATTEMPTS = 5;              // for network errors and server errors
-    private static final int MAX_RATE_LIMITED = 10;         // "too many requests" answers per page
     private static final int REQUESTS_PER_SECOND = 5;       // per platform: be polite to the APIs
-    private static final Duration REQUEST_DEADLINE = Duration.ofSeconds(30); // whole request, body included
-    private static final Duration MAX_RATE_LIMIT_WAIT = Duration.ofSeconds(90);
 
     /** One ranked difficulty as listed by a platform, before merging. */
     record Entry(String hash, String name, String subName, String artist, String mapper, String key,
@@ -92,9 +80,7 @@ public class RankedSongScraper {
     record Page(Platform platform, int number, List<Entry> entries, int totalPages) { }
 
     /** Everything one scrape() call uses; nothing is shared between calls. */
-    private record Session(HttpClient client, Map<Platform, RateLimiter> limiters) { }
-
-    private final ObjectMapper mapper = new ObjectMapper();
+    private record Session(HttpClient client, Map<Platform, JsonHttp.RateLimiter> limiters) { }
 
     /**
      * Fetches both platforms and returns one entry per song, sorted by name.
@@ -104,8 +90,8 @@ public class RankedSongScraper {
      */
     public List<RankedSong> scrape(ProgressListener listener) throws IOException, InterruptedException {
         ProgressListener progress = listener != null ? listener : (done, total) -> { };
-        Map<Platform, RateLimiter> limiters = new EnumMap<>(Platform.class);
-        for (Platform p : Platform.values()) limiters.put(p, new RateLimiter(REQUESTS_PER_SECOND));
+        Map<Platform, JsonHttp.RateLimiter> limiters = new EnumMap<>(Platform.class);
+        for (Platform p : Platform.values()) limiters.put(p, new JsonHttp.RateLimiter(REQUESTS_PER_SECOND));
 
         // A fresh client per scrape: no connection from an earlier run can affect this one.
         // HTTP/1.1 spreads parallel requests over separate connections, so one stalled
@@ -188,12 +174,12 @@ public class RankedSongScraper {
     // ---------------------------------------------------------------- platforms
 
     private Page fetchPage(Session session, Platform platform, int number) throws IOException, InterruptedException {
-        RateLimiter limiter = session.limiters().get(platform);
+        JsonHttp.RateLimiter limiter = session.limiters().get(platform);
         return switch (platform) {
             case SCORESABER -> parseScoreSaberPage(
-                    fetchJson(session.client(), String.format(SCORESABER_URL, number, PAGE_SIZE), limiter), number);
+                    JsonHttp.get(session.client(), String.format(SCORESABER_URL, number, PAGE_SIZE), limiter), number);
             case BEATLEADER -> parseBeatLeaderPage(
-                    fetchJson(session.client(), String.format(BEATLEADER_URL, number, PAGE_SIZE), limiter), number);
+                    JsonHttp.get(session.client(), String.format(BEATLEADER_URL, number, PAGE_SIZE), limiter), number);
         };
     }
 
@@ -326,12 +312,12 @@ public class RankedSongScraper {
      * Waits for the next finished page, unwrapping its exception if it failed. While waiting,
      * reports platforms that are paused by a rate limit, so the wait is visible.
      */
-    private static Page next(ExecutorCompletionService<Page> fetches, Map<Platform, RateLimiter> limiters,
+    private static Page next(ExecutorCompletionService<Page> fetches, Map<Platform, JsonHttp.RateLimiter> limiters,
                              ProgressListener progress) throws IOException, InterruptedException {
         while (true) {
             Future<Page> future = fetches.poll(500, TimeUnit.MILLISECONDS);
             if (future != null) return unwrap(future);
-            for (Map.Entry<Platform, RateLimiter> e : limiters.entrySet()) {
+            for (Map.Entry<Platform, JsonHttp.RateLimiter> e : limiters.entrySet()) {
                 long secondsLeft = TimeUnit.NANOSECONDS.toSeconds(e.getValue().pausedNanosLeft() + 999_999_999L);
                 if (secondsLeft > 0) notifyRateLimited(progress, e.getKey(), (int) secondsLeft);
             }
@@ -360,146 +346,13 @@ public class RankedSongScraper {
         try { l.onRateLimited(platform, secondsLeft); } catch (RuntimeException ignored) { }
     }
 
-    // ---------------------------------------------------------------- HTTP
+    // ---------------------------------------------------------------- JSON
 
     /** Null-safe, trimmed text value ("" if missing or null). */
-    private static String text(JsonNode node, String field) {
+    static String text(JsonNode node, String field) {
         JsonNode value = node.path(field);
         if (value.isMissingNode() || value.isNull()) return "";
         return value.asText("").trim();
     }
 
-    /**
-     * GET + parse JSON. Network errors, timeouts and 5xx are retried with backoff; "too many
-     * requests" (429) pauses the whole platform for as long as the server asks. Other 4xx fail at once.
-     */
-    private JsonNode fetchJson(HttpClient client, String url, RateLimiter limiter)
-            throws IOException, InterruptedException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                .timeout(REQUEST_DEADLINE) // only covers the response headers; see send()
-                .header("Accept", "application/json")
-                .header("User-Agent", "RankedScraper/2.0")
-                .GET()
-                .build();
-
-        IOException lastError = null;
-        int failures = 0;
-        int rateLimited = 0;
-        while (true) {
-            limiter.acquire();
-            HttpResponse<String> response = null;
-            try {
-                response = send(client, request);
-            } catch (IOException e) {
-                lastError = e; // timeouts, resets, TLS hiccups: all worth retrying
-            }
-
-            if (response != null && response.statusCode() == 200) {
-                return mapper.readTree(response.body());
-            }
-
-            if (response != null && response.statusCode() == 429) {
-                lastError = new IOException("HTTP 429 (too many requests) from " + url);
-                if (++rateLimited > MAX_RATE_LIMITED) break;
-                limiter.pause(rateLimitWait(response)); // every request to this platform waits
-                continue;
-            }
-
-            if (response != null && response.statusCode() < 500) {
-                throw new IOException("HTTP " + response.statusCode() + " from " + url); // 4xx: retrying won't help
-            }
-            if (response != null) lastError = new IOException("HTTP " + response.statusCode() + " from " + url);
-            if (++failures >= MAX_ATTEMPTS) break;
-            Thread.sleep(1000L << (failures - 1)); // 1s, 2s, 4s, 8s
-        }
-        throw new IOException("Giving up after repeated failures: " + url, lastError);
-    }
-
-    /**
-     * Sends the request with a deadline for the whole response, body included. The client's own
-     * timeout stops at the headers, so a connection that stalls mid-body would otherwise block forever.
-     */
-    private static HttpResponse<String> send(HttpClient client, HttpRequest request)
-            throws IOException, InterruptedException {
-        CompletableFuture<HttpResponse<String>> future = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
-        try {
-            return future.get(REQUEST_DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (TimeoutException e) {
-            future.cancel(true);
-            throw new HttpTimeoutException("No complete response within " + REQUEST_DEADLINE.toSeconds() + " s");
-        } catch (InterruptedException e) {
-            future.cancel(true);
-            throw e;
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof IOException io) throw io;
-            throw new IOException(e.getCause());
-        }
-    }
-
-    /** How long a 429 asks us to wait: Retry-After, else the rate-limit reset header, else 5 s. Capped. */
-    private static Duration rateLimitWait(HttpResponse<?> response) {
-        Duration wait = header(response, "Retry-After")
-                .or(() -> header(response, "X-RateLimit-Reset"))
-                .map(RankedSongScraper::parseWait)
-                .orElse(Duration.ofSeconds(5));
-        return wait.compareTo(MAX_RATE_LIMIT_WAIT) > 0 ? MAX_RATE_LIMIT_WAIT : wait;
-    }
-
-    private static Optional<String> header(HttpResponse<?> response, String name) {
-        return response.headers().firstValue(name);
-    }
-
-    /** Seconds to wait, or a Unix timestamp (seconds) to wait until. Unparseable: 5 s. */
-    private static Duration parseWait(String value) {
-        try {
-            long n = Long.parseLong(value.trim());
-            long now = System.currentTimeMillis() / 1000;
-            long seconds = n > 1_000_000_000L ? n - now : n; // large values are timestamps
-            return Duration.ofSeconds(Math.max(1, seconds));
-        } catch (NumberFormatException e) {
-            return Duration.ofSeconds(5); // e.g. an HTTP date; use a sane default
-        }
-    }
-
-    /**
-     * Spaces requests to one platform evenly, shared by all threads. After a "too many
-     * requests" answer, it pauses every request for the requested time and halves the rate
-     * (down to one request per second), so the scrape settles below the server's limit.
-     */
-    private static final class RateLimiter {
-        private static final long MAX_INTERVAL_NANOS = 1_000_000_000L;
-
-        private long intervalNanos;
-        private long next = System.nanoTime();
-        private long pausedUntil = System.nanoTime();
-
-        RateLimiter(int perSecond) {
-            this.intervalNanos = 1_000_000_000L / perSecond;
-        }
-
-        void acquire() throws InterruptedException {
-            while (true) {
-                long waitNanos;
-                synchronized (this) {
-                    long now = System.nanoTime();
-                    long slot = Math.max(now, Math.max(next, pausedUntil));
-                    if (slot <= now) {
-                        next = now + intervalNanos;
-                        return;
-                    }
-                    waitNanos = slot - now;
-                }
-                Thread.sleep(Duration.ofNanos(waitNanos)); // then check again: a pause may have started meanwhile
-            }
-        }
-
-        synchronized void pause(Duration duration) {
-            pausedUntil = Math.max(pausedUntil, System.nanoTime() + duration.toNanos());
-            intervalNanos = Math.min(MAX_INTERVAL_NANOS, intervalNanos * 2);
-        }
-
-        synchronized long pausedNanosLeft() {
-            return Math.max(0, pausedUntil - System.nanoTime());
-        }
-    }
 }

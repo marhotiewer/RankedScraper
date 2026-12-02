@@ -1,6 +1,7 @@
 package io.github.marhotiewer.gui;
 
 import io.github.marhotiewer.Platform;
+import io.github.marhotiewer.PlayerProfile;
 import io.github.marhotiewer.RankedSong;
 import io.github.marhotiewer.SongFilter;
 import io.github.marhotiewer.SongLibrary;
@@ -50,8 +51,8 @@ final class OverviewPage extends Page {
     private final JButton heroSecondary;
 
     // platforms
-    private final PlatformCard scoreSaber = new PlatformCard(Platform.SCORESABER);
-    private final PlatformCard beatLeader = new PlatformCard(Platform.BEATLEADER);
+    private final PlatformCard scoreSaber;
+    private final PlatformCard beatLeader;
 
     // library
     private final JLabel libraryCount = Widgets.number("–");
@@ -67,6 +68,8 @@ final class OverviewPage extends Page {
     OverviewPage(Ctx ctx) {
         super(ctx);
         refresh.setRepeats(false);
+        scoreSaber = new PlatformCard(Platform.SCORESABER, () -> ctx.frame().showPage(4));
+        beatLeader = new PlatformCard(Platform.BEATLEADER, () -> ctx.frame().showPage(4));
 
         heroPrimary = Widgets.primary("Download missing", Icons.of(Icons.Kind.DOWNLOAD, 16, Color.WHITE),
                 this::primaryAction);
@@ -396,20 +399,57 @@ final class OverviewPage extends Page {
         private final Platform platform;
         private final JLabel count = Widgets.number("–");
         private final JLabel text = Widgets.dim(" ");
+        private final JLabel rank = Widgets.dim("");
+        private final JLabel plays = Widgets.dim(" ");
+        private final JLabel scores = new JLabel(" ") {
+            @Override
+            public Color getForeground() {
+                return linkMode ? Theme.accent() : Theme.dim(); // the link is accented, your stats are secondary text
+            }
+        };
         private final Widgets.Meter meter;
+        private boolean linkMode;
 
-        PlatformCard(Platform platform) {
+        /** @param openSettings shows where to link an account */
+        PlatformCard(Platform platform, Runnable openSettings) {
             this.platform = platform;
             meter = new Widgets.Meter(() -> Theme.platform(platform));
             JLabel name = Widgets.heading(platform.displayName());
             name.setIcon(new DotIcon(Theme.platform(platform)));
             name.setIconTextGap(px(8));
-            add(name, BorderLayout.NORTH);
-            add(Widgets.column(6, count, meter, text), BorderLayout.CENTER);
+            JPanel head = Widgets.transparent(new BorderLayout(px(GAP), 0));
+            head.add(name, BorderLayout.WEST);
+            head.add(rank, BorderLayout.EAST);
+            add(head, BorderLayout.NORTH);
+            add(Widgets.column(6, count, meter, text, scores, plays), BorderLayout.CENTER);
+            // without an account the last line links to Settings; a label, so it stays aligned with the text above
+            scores.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    if (linkMode) openSettings.run();
+                }
+            });
         }
 
         void update(AppState s) {
             List<RankedSong> songs = s.songs().stream().filter(x -> x.isRankedOn(platform)).toList();
+            PlayerProfile profile = s.profile(platform);
+            rank.setText(profile == null || profile.rank() <= 0 ? ""
+                    : "#" + Format.count(profile.rank()) + (profile.countryRank() > 0 ? "  ·  #" + Format.count(profile.countryRank())
+                    + " " + profile.country() : ""));
+            linkMode = profile == null;
+            if (profile == null) {
+                scores.setText("Link your account to see your scores →");
+                plays.setText(" ");
+                scores.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            } else {
+                int plays = s.scores().count(platform);
+                int fc = s.scores().fullCombos(platform);
+                scores.setText(Format.count(Math.round(profile.pp())) + " pp  ·  " + Format.accuracy(profile.averageRankedAccuracy())
+                        + " average accuracy");
+                this.plays.setText(Format.plural(plays, "ranked play", "ranked plays") + "  ·  " + Format.count(fc) + " full combo");
+                scores.setCursor(Cursor.getDefaultCursor());
+            }
             if (songs.isEmpty()) {
                 count.setText("–");
                 text.setText(" ");

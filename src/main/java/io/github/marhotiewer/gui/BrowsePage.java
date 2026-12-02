@@ -5,6 +5,8 @@ import io.github.marhotiewer.Platform;
 import io.github.marhotiewer.PlaylistWriter;
 import io.github.marhotiewer.RankedDifficulty;
 import io.github.marhotiewer.RankedSong;
+import io.github.marhotiewer.PlayerScore;
+import io.github.marhotiewer.ScoreBook;
 import io.github.marhotiewer.SongFilter;
 
 import javax.swing.BorderFactory;
@@ -67,11 +69,21 @@ final class BrowsePage extends Page {
     /** Which songs the status buttons show. */
     private enum StatusFilter { ALL, MISSING, INSTALLED, PROBLEMS }
 
-    private static final String[] COLUMNS = {"", "Song", "Mapper", "SS ★", "BL ★", "Difficulties", "BPM", "Length", "Ranked", "Status"};
-    private static final int COVER = 0, SONG = 1, MAPPER = 2, SS = 3, BL = 4, DIFFS = 5, BPM = 6, LENGTH = 7, RANKED = 8, STATUS = 9;
+    private static final String[] COLUMNS = {"", "Song", "Mapper", "SS ★", "BL ★", "Difficulties", "BPM", "Length", "Ranked",
+            "Status", "Your acc", "Your PP"};
+    private static final int COVER = 0, SONG = 1, MAPPER = 2, SS = 3, BL = 4, DIFFS = 5, BPM = 6, LENGTH = 7, RANKED = 8,
+            STATUS = 9, ACC = 10, PP = 11;
 
     private final SongModel model = new SongModel();
     private final JTable table = new JTable(model) {
+        /** Fill the width, unless even the columns' minimum widths do not fit: then scroll sideways. */
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            int minimum = 0;
+            for (int i = 0; i < getColumnModel().getColumnCount(); i++) minimum += getColumnModel().getColumn(i).getMinWidth();
+            return getParent() == null || getParent().getWidth() >= minimum;
+        }
+
         @Override
         protected void paintComponent(Graphics g) {
             super.paintComponent(g);
@@ -114,7 +126,9 @@ final class BrowsePage extends Page {
         export = Widgets.button("Export", Icons.of(Icons.Kind.PLAYLIST, 16), this::showExportMenu);
 
         setupTable();
-        JPanel top = filterBar();
+        JPanel top = Widgets.transparent(new BorderLayout(0, px(GAP + 2)));
+        top.add(filterBar(), BorderLayout.NORTH);
+        top.add(scoresBar(), BorderLayout.SOUTH);
         JScrollPane tableScroll = new JScrollPane(table);
         tableScroll.setBorder(BorderFactory.createEmptyBorder());
         tableScroll.getViewport().setBackground(Theme.card());
@@ -143,6 +157,11 @@ final class BrowsePage extends Page {
         ctx.state().addListener(change -> {
             switch (change) {
                 case SONGS, LIBRARY -> applyFilter();
+                case SCORES -> {
+                    updateScoreColumns();
+                    scoresBar.setVisible(ctx.state().hasAccounts());
+                    applyFilter();
+                }
                 case STATUS -> {
                     repaintRows.restart();
                     updateButtons();
@@ -206,12 +225,91 @@ final class BrowsePage extends Page {
         return bar;
     }
 
+    // ---------------------------------------------------------------- your scores
+
+    private ScoreBook.PlayFilter playFilter = ScoreBook.PlayFilter.ANY;
+    private double accLimit = 1; // 1 = no limit
+    private final JPanel scoresBar = Widgets.transparent(new BorderLayout(px(Theme.SECTION), 0));
+    private Widgets.Segmented playSegments;
+    private final JSpinner accSpinner = new JSpinner(new SpinnerNumberModel(100.0, 0.0, 100.0, 1.0));
+    private final JLabel scoresSummary = Widgets.dim("");
+    private TableColumn accColumn;
+    private TableColumn ppColumn;
+
+    /** The second filter row, about your own scores; shown while an account is linked. */
+    private JPanel scoresBar() {
+        ScoreBook.PlayFilter[] filters = ScoreBook.PlayFilter.values();
+        String[] labels = java.util.Arrays.stream(filters).map(Object::toString).toArray(String[]::new);
+        playSegments = new Widgets.Segmented(labels, 0, 0, i -> {
+            playFilter = filters[i];
+            applyFilter();
+        });
+        ((JSpinner.DefaultEditor) accSpinner.getEditor()).getTextField().setColumns(3);
+        accSpinner.setMaximumSize(accSpinner.getPreferredSize());
+        accSpinner.setToolTipText("Only maps with a played difficulty below this accuracy (100 = no limit)");
+        accSpinner.addChangeListener(e -> {
+            double v = ((Number) accSpinner.getValue()).doubleValue();
+            accLimit = v >= 100 ? 1 : v / 100;
+            refilter.restart();
+        });
+        JPanel left = Widgets.row(GAP, playSegments, Widgets.dim("Accuracy below"), accSpinner, Widgets.dim("%"));
+        scoresBar.add(left, BorderLayout.WEST);
+        scoresBar.add(scoresSummary, BorderLayout.EAST);
+        scoresBar.setVisible(ctx.state().hasAccounts());
+        return scoresBar;
+    }
+
+    /** Shows the score columns (before Status) while an account is linked. */
+    private void updateScoreColumns() {
+        javax.swing.table.TableColumnModel cm = table.getColumnModel();
+        boolean shown = false;
+        for (int i = 0; i < cm.getColumnCount(); i++) if (cm.getColumn(i) == accColumn) shown = true;
+        if (ctx.state().hasAccounts() && !shown) {
+            cm.addColumn(accColumn);
+            cm.addColumn(ppColumn);
+            int status = table.convertColumnIndexToView(STATUS);
+            cm.moveColumn(cm.getColumnCount() - 2, status);
+            cm.moveColumn(cm.getColumnCount() - 1, status + 1);
+        } else if (!ctx.state().hasAccounts() && shown) {
+            cm.removeColumn(accColumn);
+            cm.removeColumn(ppColumn);
+            List<? extends RowSorter.SortKey> keys = sorter.getSortKeys();
+            if (!keys.isEmpty() && (keys.getFirst().getColumn() == ACC || keys.getFirst().getColumn() == PP)) {
+                sorter.setSortKeys(List.of(new RowSorter.SortKey(RANKED, SortOrder.DESCENDING)));
+            }
+            playSegments.setSelected(0);
+            playFilter = ScoreBook.PlayFilter.ANY;
+            accSpinner.setValue(100.0);
+            accLimit = 1;
+        }
+    }
+
+    private void updateScoresSummary() {
+        ScoreBook book = ctx.state().scores();
+        if (book.isEmpty()) {
+            scoresSummary.setText("");
+            return;
+        }
+        int played = 0;
+        int notFc = 0;
+        for (RankedSong s : ctx.state().songs()) {
+            ScoreBook.SongStats st = book.stats(s);
+            if (st.isPlayed()) played++;
+            if (st.notFullCombo() > 0) notFc++;
+        }
+        scoresSummary.setText(Format.count(played) + " played  ·  " + Format.count(notFc) + " not full combo");
+    }
+
     private void resetFilters() {
         search.setText("");
         scope.setSelectedItem(SongFilter.Scope.ANY);
         minStars.setValue(0.0);
         maxStars.setValue(Settings.NO_MAX_STARS);
         statusSegments.setSelected(0);
+        playSegments.setSelected(0);
+        playFilter = ScoreBook.PlayFilter.ANY;
+        accSpinner.setValue(100.0);
+        accLimit = 1;
         statusFilter = StatusFilter.ALL;
         applyFilter();
     }
@@ -238,11 +336,13 @@ final class BrowsePage extends Page {
         for (RankedSong s : selection()) selected.add(s.hash());
 
         SongFilter filter = currentFilter();
+        ScoreBook scores = ctx.state().scores();
         List<RankedSong> rows = new ArrayList<>();
         for (RankedSong s : ctx.state().songs()) {
-            if (filter.test(s) && matchesStatus(s)) rows.add(s);
+            if (filter.test(s) && matchesStatus(s) && scores.matches(s, playFilter, accLimit)) rows.add(s);
         }
         model.setRows(rows);
+        updateScoresSummary();
 
         // keep the selection where possible
         ListSelectionModel sel = table.getSelectionModel();
@@ -285,10 +385,13 @@ final class BrowsePage extends Page {
             if (!e.getValueIsAdjusting()) updateButtons();
         });
 
-        int[] widths = {64, 300, 150, 70, 70, 150, 56, 64, 124, 130};
+        int[] widths = {64, 300, 150, 70, 70, 150, 56, 64, 124, 130, 112, 74};
+        // never narrower than their content: with more columns the Song and Mapper columns give way instead
+        int[] minimum = {64, 140, 80, 64, 64, 136, 44, 56, 100, 104, 100, 66};
         for (int i = 0; i < widths.length; i++) {
             TableColumn col = table.getColumnModel().getColumn(i);
             col.setPreferredWidth(px(widths[i]));
+            col.setMinWidth(px(minimum[i]));
             if (i == COVER) {
                 col.setMinWidth(px(widths[i]));
                 col.setMaxWidth(px(widths[i]));
@@ -307,6 +410,12 @@ final class BrowsePage extends Page {
         table.getColumnModel().getColumn(BL).setCellRenderer(new StarsRenderer(Platform.BEATLEADER));
         table.getColumnModel().getColumn(DIFFS).setCellRenderer(new DifficultyRenderer());
         table.getColumnModel().getColumn(STATUS).setCellRenderer(new StatusRenderer());
+        table.getColumnModel().getColumn(ACC).setCellRenderer(new ScoreRenderer(true));
+        table.getColumnModel().getColumn(PP).setCellRenderer(new ScoreRenderer(false));
+        accColumn = table.getColumnModel().getColumn(ACC);
+        ppColumn = table.getColumnModel().getColumn(PP);
+        table.getColumnModel().removeColumn(accColumn); // shown while an account is linked
+        table.getColumnModel().removeColumn(ppColumn);
         DefaultTableCellRenderer dim = new DimRenderer();
         for (int c : new int[]{MAPPER, BPM, LENGTH, RANKED}) table.getColumnModel().getColumn(c).setCellRenderer(dim);
 
@@ -523,6 +632,7 @@ final class BrowsePage extends Page {
                 case RANKED -> Long.class;
                 case MAPPER -> String.class;
                 case STATUS -> AppState.Status.class;
+                case ACC, PP -> Double.class;
                 default -> RankedSong.class;
             };
         }
@@ -538,6 +648,14 @@ final class BrowsePage extends Page {
                 case LENGTH -> s.duration();
                 case RANKED -> s.rankedAt();
                 case STATUS -> ctx.state().status(s);
+                case ACC -> {
+                    ScoreBook.SongStats st = ctx.state().scores().stats(s);
+                    yield st.best() != null && st.best().hasAccuracy() ? st.best().accuracy() : -1.0;
+                }
+                case PP -> {
+                    ScoreBook.SongStats st = ctx.state().scores().stats(s);
+                    yield st.bestPp() != null ? st.bestPp().pp() : -1.0;
+                }
                 default -> s;
             };
         }
@@ -548,12 +666,14 @@ final class BrowsePage extends Page {
         protected Object value;
         protected boolean selected;
         protected JTable table;
+        protected int row;
 
         @Override
         public Component getTableCellRendererComponent(JTable t, Object v, boolean isSelected, boolean focus, int row, int col) {
             table = t;
             value = v;
             selected = isSelected;
+            this.row = row;
             return this;
         }
 
@@ -671,6 +791,48 @@ final class BrowsePage extends Page {
                 }
                 Theme.drawCentered(g, label, x, y, w, h);
                 x += w + px(4);
+            }
+        }
+    }
+
+    /**
+     * Your best accuracy (or pp) on the map, with a dot in the color of the platform the score is
+     * from, and "FC" for a full combo. "–" when you have not played it.
+     */
+    private final class ScoreRenderer extends PaintedCell {
+        private final boolean accuracy;
+
+        ScoreRenderer(boolean accuracy) {
+            this.accuracy = accuracy;
+        }
+
+        @Override
+        void paintCell(Graphics2D g) {
+            RankedSong song = model.rows.get(table.convertRowIndexToModel(row));
+            ScoreBook.SongStats st = ctx.state().scores().stats(song);
+            PlayerScore score = accuracy ? st.best() : st.bestPp();
+            g.setFont(Theme.font(Font.BOLD, -1));
+            FontMetrics fm = g.getFontMetrics();
+            int y = (getHeight() - fm.getHeight()) / 2 + fm.getAscent();
+            if (score == null || (accuracy && !score.hasAccuracy())) {
+                g.setColor(dimFg());
+                g.drawString("–", px(8), y);
+                return;
+            }
+            String text = accuracy ? Format.accuracy(score.accuracy()) : Format.count(Math.round(score.pp()));
+            int dot = px(8);
+            g.setColor(Theme.platform(score.platform()));
+            g.fillOval(px(4), (getHeight() - dot) / 2, dot, dot);
+            int x = px(4) + dot + px(6);
+            g.setColor(fg());
+            g.drawString(text, x, y);
+            if (accuracy && score.fullCombo()) {
+                Font f = Theme.font(Font.BOLD, -4);
+                FontMetrics small = getFontMetrics(f);
+                int w = small.stringWidth("FC") + px(8);
+                int h = px(16);
+                int px0 = x + fm.stringWidth(text) + px(6);
+                if (px0 + w <= getWidth()) Widgets.Pill.paint(g, "FC", Theme.SUCCESS, px0, (getHeight() - h) / 2, w, h, f);
             }
         }
     }
