@@ -1,7 +1,7 @@
 package io.github.marhotiewer;
 
+import com.formdev.flatlaf.FlatSystemProperties;
 import com.formdev.flatlaf.themes.FlatMacDarkLaf;
-import com.formdev.flatlaf.util.UIScale;
 import io.github.marhotiewer.RankedSongScraper.Platform;
 import io.github.marhotiewer.RankedSongScraper.RankedSong;
 import io.github.marhotiewer.SongBatchDownloader.SongResult;
@@ -25,28 +25,23 @@ import java.util.function.Function;
 import java.util.prefs.Preferences;
 import java.util.stream.Collectors;
 
+import static io.github.marhotiewer.Ui.*;
+
 /**
  * The graphical front end: pick a songs folder, press Download, follow the steps on one
  * progress bar, and see each downloaded song appear in the list.
  *
  * <p>All work runs on one background thread; every UI change goes through {@link #ui(Runnable)}.
  *
- * <p>Layout follows one spacing grid: {@link #GAP} between related controls, {@link #SECTION}
- * between sections, {@link #MARGIN} around the window. Controls on one row share one height.
+ * <p>Layout follows the spacing grid in {@link Ui}. Controls on one row share one height.
  */
+@SuppressWarnings("serial") // Swing components are never serialized here
 public final class MainWindow extends JFrame {
-
-    private static final int GAP = 8;
-    private static final int SECTION = 16;
-    private static final int MARGIN = 20;
 
     private static final int STEPS = 4; // ScoreSaber, BeatLeader, scan folder, download
     private static final String PREF_SONGS_DIR = "songsDir";
     private static final String START_TEXT = "Download";
     private static final String CANCEL_TEXT = "Cancel";
-
-    private static final Color SCORESABER_COLOR = new Color(0xF2C14E);
-    private static final Color BEATLEADER_COLOR = new Color(0xC08CFF);
 
     /** One entry of the downloaded list. */
     private record DownloadedSong(RankedSong song, Path folder) { }
@@ -74,10 +69,29 @@ public final class MainWindow extends JFrame {
     /** Sets up the dark theme and shows the window. Safe to call from any thread. */
     public static void open() {
         System.setProperty("apple.awt.application.appearance", "NSAppearanceNameDarkAqua"); // dark macOS title bar
+        if (!nativeAccessEnabled()) {
+            // Without native access, FlatLaf loading its native library makes Java print a warning.
+            // Skip it instead: everything still works, only the dark Windows title bar is lost.
+            System.setProperty(FlatSystemProperties.USE_NATIVE_LIBRARY, "false");
+        }
         SwingUtilities.invokeLater(() -> {
             setupLookAndFeel();
             new MainWindow().setVisible(true);
         });
+    }
+
+    /**
+     * Whether this code may call native code without a warning: true when started with
+     * --enable-native-access=ALL-UNNAMED or from the jar (its manifest enables it).
+     * Uses reflection because Module.isNativeAccessEnabled() only exists on Java 22+;
+     * older versions have no such restriction.
+     */
+    private static boolean nativeAccessEnabled() {
+        try {
+            return (boolean) Module.class.getMethod("isNativeAccessEnabled").invoke(MainWindow.class.getModule());
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return true;
+        }
     }
 
     private static void setupLookAndFeel() {
@@ -372,44 +386,7 @@ public final class MainWindow extends JFrame {
     }
 
     private void showInfo(DownloadedSong item) {
-        RankedSong song = item.song();
-        String rankedOn = song.rankedOn().stream().map(Platform::getDisplayName).collect(Collectors.joining(", "));
-        String[][] rows = {
-                {"Song", song.name()},
-                {"Artist", song.artist()},
-                {"Mapper", song.mapper()},
-                {"Ranked on", rankedOn},
-                {"Hash", song.hash()},
-                {"Folder", item.folder().toString()},
-        };
-
-        JPanel panel = new JPanel(new GridBagLayout());
-        GridBagConstraints c = new GridBagConstraints();
-        c.anchor = GridBagConstraints.BASELINE_LEADING;
-        int rowGap = px(GAP);
-        for (int i = 0; i < rows.length; i++) {
-            c.gridy = i;
-            c.insets = new Insets(i == 0 ? 0 : rowGap, 0, 0, px(SECTION));
-
-            JLabel name = new JLabel(rows[i][0]);
-            dim(name);
-            c.gridx = 0;
-            c.weightx = 0;
-            c.fill = GridBagConstraints.NONE;
-            panel.add(name, c);
-
-            JTextField value = new JTextField(rows[i][1], 38); // selectable, so values can be copied
-            value.setEditable(false);
-            value.setOpaque(false);
-            value.setBorder(BorderFactory.createEmptyBorder());
-            value.setCaretPosition(0);
-            c.gridx = 1;
-            c.weightx = 1;
-            c.fill = GridBagConstraints.HORIZONTAL;
-            c.insets = new Insets(c.insets.top, 0, 0, 0);
-            panel.add(value, c);
-        }
-        JOptionPane.showMessageDialog(this, panel, song.name(), JOptionPane.PLAIN_MESSAGE);
+        new SongInfoDialog(this, item.song(), item.folder(), this::openFolder).setVisible(true);
     }
 
     private void openFolder(Path folder) {
@@ -433,33 +410,6 @@ public final class MainWindow extends JFrame {
         }
     }
 
-    /** Scales a pixel size for the user's font/DPI setting. */
-    private static int px(int value) {
-        return UIScale.scale(value);
-    }
-
-    private static Dimension px(Dimension size) {
-        return UIScale.scale(size);
-    }
-
-    private static void dim(JComponent c) {
-        c.setForeground(UIManager.getColor("Label.disabledForeground"));
-    }
-
-    private static EmptyBorder scaledBorder(int top, int left, int bottom, int right) {
-        return new EmptyBorder(px(top), px(left), px(bottom), px(right));
-    }
-
-    /**
-     * Text fields, buttons and the list reserve room around themselves for the focus ring, so
-     * their visible edges sit slightly inward. Plain labels and the progress bar get the same
-     * inset, so every visible left and right edge lines up exactly.
-     */
-    private static EmptyBorder alignWithControls() {
-        int inset = px(Math.max(0, UIManager.getInt("Component.focusWidth")));
-        return new EmptyBorder(0, inset, 0, inset);
-    }
-
     /** Makes the button wide enough for every given text, so it keeps one width. */
     private static void fixWidth(JButton button, String... texts) {
         String original = button.getText();
@@ -472,16 +422,13 @@ public final class MainWindow extends JFrame {
         button.setPreferredSize(new Dimension(width + px(2 * SECTION), button.getPreferredSize().height));
     }
 
-    /** Draws text exactly centered (horizontally and vertically) in the component. */
+    /** Draws dim text exactly centered in the component. */
     private static void paintCentered(JComponent c, Graphics g, String text) {
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g2.setFont(c.getFont());
-        g2.setColor(UIManager.getColor("Label.disabledForeground"));
-        FontMetrics fm = g2.getFontMetrics();
-        int x = (c.getWidth() - fm.stringWidth(text)) / 2;
-        int y = (c.getHeight() - fm.getHeight()) / 2 + fm.getAscent();
-        g2.drawString(text, x, y);
+        g2.setColor(dimColor());
+        drawCentered(g2, text, c.getWidth(), c.getHeight());
         g2.dispose();
     }
 
@@ -499,8 +446,8 @@ public final class MainWindow extends JFrame {
     private static final class SongCellRenderer extends JPanel implements ListCellRenderer<DownloadedSong> {
         private final JLabel title = new JLabel();
         private final JLabel subtitle = new JLabel();
-        private final Badge scoreSaber = new Badge("SS", SCORESABER_COLOR);
-        private final Badge beatLeader = new Badge("BL", BEATLEADER_COLOR);
+        private final Pill scoreSaber = new Pill("SS", SCORESABER_COLOR, 28);
+        private final Pill beatLeader = new Pill("BL", BEATLEADER_COLOR, 28);
         private boolean selected;
         private Color selectionColor;
 
@@ -557,44 +504,6 @@ public final class MainWindow extends JFrame {
                 g2.dispose();
             }
             super.paintComponent(g);
-        }
-    }
-
-    /** A small fixed-size pill with a tinted background. Inactive badges keep their space. */
-    private static final class Badge extends JComponent {
-        private final String text;
-        private final Color color;
-        private boolean active;
-
-        Badge(String text, Color color) {
-            this.text = text;
-            this.color = color;
-            Font base = UIManager.getFont("Label.font");
-            setFont(base.deriveFont(Font.BOLD, base.getSize2D() - 2f));
-            Dimension size = new Dimension(px(28), px(18));
-            setPreferredSize(size);
-            setMinimumSize(size);
-        }
-
-        void setActive(boolean active) {
-            this.active = active;
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            if (!active) return;
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            int w = getWidth();
-            int h = getHeight();
-            g2.setColor(new Color(color.getRed(), color.getGreen(), color.getBlue(), 46));
-            g2.fillRoundRect(0, 0, w, h, h, h);
-            g2.setColor(color);
-            g2.setFont(getFont());
-            FontMetrics fm = g2.getFontMetrics();
-            g2.drawString(text, (w - fm.stringWidth(text)) / 2, (h - fm.getHeight()) / 2 + fm.getAscent());
-            g2.dispose();
         }
     }
 

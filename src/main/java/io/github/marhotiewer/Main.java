@@ -46,6 +46,8 @@ public class Main {
 
     /** Thrown for invalid command line arguments; the message is shown to the user. */
     private static final class UsageException extends Exception {
+        private static final long serialVersionUID = 1L;
+
         UsageException(String message) {
             super(message);
         }
