@@ -116,7 +116,7 @@ public class SongDownloader {
         Path root = songsRoot.toAbsolutePath().normalize();
         Files.createDirectories(root);
 
-        Path target = claimFolder(root, folderName, normalizedHash);
+        Path target = claimFolder(root, storableName(root, folderName, normalizedHash), normalizedHash);
         try {
             // Unpack fully in memory first, so a corrupt or malicious zip never writes a file.
             Map<Path, byte[]> files = unzip(response.body(), target);
@@ -132,6 +132,26 @@ public class SongDownloader {
             throw e;
         }
         return target;
+    }
+
+    /**
+     * The folder name, adjusted if this system cannot store it. Windows stores any Unicode name,
+     * but e.g. Linux with a plain ASCII locale cannot: then unstorable characters become '_',
+     * and if even that fails, the hash is used. A song is never lost over its folder name.
+     */
+    private static String storableName(Path root, String name, String hash) {
+        if (canStore(root, name)) return name;
+        String ascii = sanitizeFolderName(name.replaceAll("[^\\x20-\\x7E]", "_"));
+        return !ascii.isEmpty() && canStore(root, ascii) ? ascii : hash;
+    }
+
+    private static boolean canStore(Path root, String name) {
+        try {
+            root.resolve(name + " (00000000) 100"); // the longest name claimFolder may try
+            return true;
+        } catch (InvalidPathException e) {
+            return false;
+        }
     }
 
     /**

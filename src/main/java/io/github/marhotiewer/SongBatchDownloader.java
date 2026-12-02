@@ -10,6 +10,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Downloads many songs (by hash) using {@link SongDownloader}, {@value #PARALLEL_DOWNLOADS} at a time.
@@ -111,7 +112,11 @@ public class SongBatchDownloader {
                 events.take().run();
             }
         } finally {
-            pool.shutdownNow(); // on cancel: stop the downloads still running
+            // On cancel: interrupt the downloads still running and give them a moment to stop.
+            // A download interrupted while writing removes its half-written folder, so waiting
+            // here means no half-written folder is left behind when the program exits next.
+            pool.shutdownNow();
+            awaitQuietly(pool);
         }
         return new Summary(List.copyOf(Arrays.asList(results)));
     }
@@ -128,6 +133,14 @@ public class SongBatchDownloader {
             return new SongResult(hash, Status.FAILED, null, "Cancelled");
         } catch (IOException | RuntimeException | Error e) {
             return new SongResult(hash, Status.FAILED, null, e.toString());
+        }
+    }
+
+    private static void awaitQuietly(ExecutorService pool) {
+        try {
+            pool.awaitTermination(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); // keep the cancel signal for the caller
         }
     }
 

@@ -13,6 +13,8 @@ import java.awt.*;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -23,6 +25,7 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.prefs.Preferences;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static io.github.marhotiewer.Ui.*;
 
@@ -114,7 +117,13 @@ public final class MainWindow extends JFrame {
 
     private MainWindow() {
         super("Ranked Scraper");
-        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                close();
+            }
+        });
 
         folderField.setText(prefs.get(PREF_SONGS_DIR, ""));
         folderField.putClientProperty("JTextField.placeholderText", "Path to your CustomLevels or songs folder");
@@ -155,7 +164,7 @@ public final class MainWindow extends JFrame {
         listScroll.setViewportView(songList);
         listScroll.putClientProperty("JScrollPane.smoothScrolling", true);
 
-        // footer: [ Step 2 of 4 · Fetching ...          page 3 / 80 ]
+        // footer: [ Step 1 of 3 · Fetching ...         page 3 / 205 ]
         //         [ ================--------------------------------- ]
         JPanel statusRow = new JPanel(new BorderLayout(px(SECTION), 0));
         statusRow.add(stepLabel, BorderLayout.CENTER);
@@ -215,9 +224,13 @@ public final class MainWindow extends JFrame {
             return;
         }
 
+        if (folderField.getText().isBlank()) {
+            showError("Choose your songs folder first.");
+            return;
+        }
         Path folder = parseFolder(folderField.getText());
         if (folder == null || !Files.isDirectory(folder)) {
-            showError("Not an existing folder:\n" + folderField.getText().trim());
+            showError("This folder does not exist:\n" + folderField.getText().trim());
             return;
         }
         prefs.put(PREF_SONGS_DIR, folder.toString());
@@ -229,6 +242,23 @@ public final class MainWindow extends JFrame {
         worker = new Thread(() -> run(folder), "ranked-scraper");
         worker.setDaemon(true);
         worker.start();
+    }
+
+    /**
+     * Closes the window. A run in progress is cancelled first and given a moment to stop, so
+     * downloads being written can clean up after themselves instead of leaving half a folder.
+     */
+    private void close() {
+        Thread running = worker;
+        if (running != null) {
+            running.interrupt();
+            try {
+                running.join(5000);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        dispose();
     }
 
     private void setRunning(boolean running) {
@@ -251,7 +281,7 @@ public final class MainWindow extends JFrame {
             List<RankedSong> missing = songs.stream().filter(s -> !library.contains(s.hash())).toList();
 
             if (missing.isEmpty()) {
-                finish("Everything is up to date. All " + songs.size() + " ranked songs are present.", null);
+                finish("Everything is up to date. All " + songs.size() + " ranked songs are present.", true, null);
                 return;
             }
 
@@ -260,11 +290,11 @@ public final class MainWindow extends JFrame {
 
             String result = String.format("Done. %d downloaded, %d not found on BeatSaver, %d failed.",
                     summary.count(Status.DOWNLOADED), summary.count(Status.NOT_FOUND), summary.count(Status.FAILED));
-            finish(result, summary.problems().isEmpty() ? null : describeProblems(summary, missing));
+            finish(result, true, summary.problems().isEmpty() ? null : describeProblems(summary, missing));
         } catch (InterruptedException e) {
-            finish("Cancelled.", null);
+            finish("Cancelled.", false, null);
         } catch (IOException | RuntimeException e) {
-            finish("Something went wrong.", null);
+            finish("Something went wrong.", false, null);
             ui(() -> showError(e.getMessage() != null ? e.getMessage() : e.toString()));
         } finally {
             ui(() -> {
@@ -298,7 +328,7 @@ public final class MainWindow extends JFrame {
             @Override
             public void onSongStarted(String hash, int index, int total) {
                 // several songs download at once: show the latest; the bar follows finished songs
-                String name = byHash.get(hash).name();
+                String name = displayName(byHash.get(hash));
                 ui(() -> stepLabel.setText("Step 3 of " + STEPS + "  ·  Downloading " + name));
             }
 
@@ -318,7 +348,7 @@ public final class MainWindow extends JFrame {
         StringBuilder sb = new StringBuilder();
         for (SongResult problem : summary.problems()) {
             sb.append(problem.status() == Status.NOT_FOUND ? "Not found" : "Failed").append(": ")
-              .append(byHash.get(problem.hash()).name()).append(" (").append(problem.hash()).append(")\n")
+              .append(displayName(byHash.get(problem.hash()))).append(" (").append(problem.hash()).append(")\n")
               .append("    ").append(problem.error()).append("\n");
         }
         return sb.toString();
@@ -348,10 +378,11 @@ public final class MainWindow extends JFrame {
         });
     }
 
-    private void finish(String message, String problems) {
+    /** Ends a run: the bar is full only if the run completed, empty after a cancel or error. */
+    private void finish(String message, boolean completed, String problems) {
         ui(() -> {
             showIdle(message);
-            progressBar.setValue(progressBar.getMaximum());
+            if (completed) progressBar.setValue(progressBar.getMaximum());
             if (problems != null) showProblems(problems);
         });
     }
@@ -417,6 +448,11 @@ public final class MainWindow extends JFrame {
     }
 
     // ---------------------------------------------------------------- small helpers
+
+    /** The song's name, or its hash if the ranked list had no name for it. */
+    private static String displayName(RankedSong song) {
+        return song.name().isEmpty() ? song.hash() : song.name();
+    }
 
     private static Path parseFolder(String text) {
         if (text == null || text.isBlank()) return null;
@@ -495,8 +531,9 @@ public final class MainWindow extends JFrame {
         public Component getListCellRendererComponent(JList<? extends DownloadedSong> list, DownloadedSong item,
                                                       int index, boolean isSelected, boolean focused) {
             RankedSong song = item.song();
-            title.setText(song.name().isEmpty() ? song.hash() : song.name());
-            subtitle.setText(song.artist() + (song.mapper().isEmpty() ? "" : "  ·  " + song.mapper()));
+            title.setText(displayName(song));
+            subtitle.setText(Stream.of(song.artist(), song.mapper())
+                    .filter(s -> !s.isEmpty()).collect(Collectors.joining("  ·  ")));
             scoreSaber.setActive(song.isRankedOn(Platform.SCORESABER));
             beatLeader.setActive(song.isRankedOn(Platform.BEATLEADER));
 

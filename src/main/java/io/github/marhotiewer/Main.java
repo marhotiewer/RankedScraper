@@ -161,7 +161,7 @@ public class Main {
     }
 
     private static List<RankedSong> scrape() throws IOException, InterruptedException {
-        System.out.print("Fetching the ScoreSaber and BeatLeader ranked lists…");
+        System.out.print("Fetching the ScoreSaber and BeatLeader ranked lists...");
         List<RankedSong> songs = new RankedSongScraper().scrape(new RankedSongScraper.ProgressListener() {
             private int done;
             private int total = 1;
@@ -216,21 +216,9 @@ public class Main {
     private static int download(List<RankedSong> missing, Path songsDir) throws InterruptedException {
         System.out.println("Downloading to " + songsDir);
 
-        SongBatchDownloader.ProgressListener progress = new SongBatchDownloader.ProgressListener() {
-            @Override
-            public void onSongStarted(String hash, int index, int total) {
-                print(index - 1, total, hash);
-            }
-
-            @Override
-            public void onSongFinished(SongResult result, int completed, int total) {
-                print(completed, total, result.hash());
-            }
-
-            private void print(int done, int total, String hash) {
-                System.out.printf("\r%s %d/%d  %s", bar(done, total), done, total, hash);
-            }
-        };
+        // several songs download at once, so the bar follows finished songs only
+        SongBatchDownloader.ProgressListener progress = (result, done, total) ->
+                System.out.printf("\rDownloading  %s %d/%d", bar(done, total), done, total);
 
         List<String> hashes = missing.stream().map(RankedSong::hash).toList();
         SongBatchDownloader.Summary summary = new SongBatchDownloader().downloadAll(hashes, songsDir, progress);

@@ -147,7 +147,7 @@ public final class SongLibrary {
     private static Hashed hashFolder(int index, Path folder) {
         try {
             return new Hashed(index, BeatmapHasher.hash(folder), null);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | StackOverflowError e) { // one bad folder never stops the scan
             return new Hashed(index, null, e.getMessage() != null ? e.getMessage() : e.toString());
         }
     }

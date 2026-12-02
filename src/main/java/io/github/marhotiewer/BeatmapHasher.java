@@ -175,9 +175,12 @@ public final class BeatmapHasher {
     private static Path resolveFile(Path folder, String fileName) throws IOException {
         Path exact;
         try {
-            exact = folder.resolve(fileName);
+            exact = folder.resolve(fileName).normalize();
         } catch (RuntimeException e) { // InvalidPathException: characters illegal on this platform
             return null;
+        }
+        if (!exact.startsWith(folder.normalize())) {
+            return null; // e.g. "../something": a map never references files outside its own folder
         }
         if (Files.isRegularFile(exact)) {
             return exact;
@@ -258,8 +261,12 @@ public final class BeatmapHasher {
      * Like Newtonsoft.Json (used by the game), it tolerates comments and trailing commas.
      */
     private static final class JsonParser {
+        /** Real Info.dat files nest a few levels deep; a limit keeps corrupt files from overflowing the stack. */
+        private static final int MAX_DEPTH = 512;
+
         private final String s;
         private int pos;
+        private int depth;
 
         JsonParser(String s) {
             this.s = s;
@@ -281,8 +288,8 @@ public final class BeatmapHasher {
             }
             char c = s.charAt(pos);
             switch (c) {
-                case '{': return parseObject();
-                case '[': return parseArray();
+                case '{': return nested(this::parseObject);
+                case '[': return nested(this::parseArray);
                 case '"': return parseString();
                 case 't': expectWord("true"); return Boolean.TRUE;
                 case 'f': expectWord("false"); return Boolean.FALSE;
@@ -292,6 +299,17 @@ public final class BeatmapHasher {
                         return parseNumber();
                     }
                     throw error("Unexpected character '" + c + "'");
+            }
+        }
+
+        private Object nested(java.util.function.Supplier<Object> parse) {
+            if (++depth > MAX_DEPTH) {
+                throw error("Nested more than " + MAX_DEPTH + " levels deep");
+            }
+            try {
+                return parse.get();
+            } finally {
+                depth--;
             }
         }
 
