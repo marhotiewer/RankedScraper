@@ -384,20 +384,10 @@ final class MainFrame extends JFrame {
             addNav(nav, 3, Icons.Kind.ACTIVITY, () -> 0);
             addNav(nav, 4, Icons.Kind.SETTINGS, () -> 0);
 
-            JButton theme = Widgets.flat(null, null, () -> App.applyTheme(
-                    settings.theme() == Settings.Theme.DARK ? Settings.Theme.LIGHT : Settings.Theme.DARK, settings.accent()));
-            Runnable themeIcon = () -> {
-                theme.setIcon(Icons.of(settings.theme() == Settings.Theme.DARK ? Icons.Kind.SUN : Icons.Kind.MOON, 18));
-                theme.setToolTipText(settings.theme() == Settings.Theme.DARK ? "Light theme" : "Dark theme");
-            };
-            themeIcon.run();
-            onThemeChange(themeIcon);
-
+            // folder card and theme switch share the sidebar's width, so their edges line up
             JPanel bottom = Widgets.transparent(new BorderLayout(0, px(GAP)));
             bottom.add(folderChip, BorderLayout.CENTER);
-            JPanel themeRow = Widgets.transparent(new BorderLayout());
-            themeRow.add(theme, BorderLayout.WEST);
-            bottom.add(themeRow, BorderLayout.SOUTH);
+            bottom.add(new ThemeSwitch(), BorderLayout.SOUTH);
 
             add(brand, BorderLayout.NORTH);
             add(nav, BorderLayout.CENTER);
@@ -492,6 +482,91 @@ final class MainFrame extends JFrame {
                 g2.fillRoundRect(bx, by, bw, bh, bh, bh);
                 g2.setColor(Color.WHITE);
                 Theme.drawCentered(g2, text, bx, by, bw, bh);
+            }
+            g2.dispose();
+        }
+    }
+
+    /**
+     * A two-part Light / Dark switch in the style of the folder card above it: same width,
+     * corners and border, with the current theme highlighted like the selected page.
+     */
+    private final class ThemeSwitch extends JComponent {
+        private int hover = -1; // 0 light, 1 dark
+
+        ThemeSwitch() {
+            setPreferredSize(new Dimension(px(200), px(38)));
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            MouseAdapter mouse = new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    Settings.Theme pick = half(e) == 0 ? Settings.Theme.LIGHT : Settings.Theme.DARK;
+                    if (pick != settings.theme()) App.applyTheme(pick, settings.accent());
+                }
+
+                @Override
+                public void mouseMoved(MouseEvent e) {
+                    if (half(e) != hover) {
+                        hover = half(e);
+                        repaint();
+                    }
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    hover = -1;
+                    repaint();
+                }
+            };
+            addMouseListener(mouse);
+            addMouseMotionListener(mouse);
+        }
+
+        private int half(MouseEvent e) {
+            return e.getX() < getWidth() / 2 ? 0 : 1;
+        }
+
+        @Override
+        public String getToolTipText() {
+            return "Light or dark theme";
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = Theme.smooth((Graphics2D) g.create());
+            int w = getWidth();
+            int h = getHeight();
+            int arc = px(12);
+            g2.setColor(Theme.card());
+            g2.fillRoundRect(0, 0, w, h, arc, arc);
+            g2.setColor(Theme.border());
+            g2.drawRoundRect(0, 0, w - 1, h - 1, arc, arc);
+
+            int selected = settings.theme() == Settings.Theme.LIGHT ? 0 : 1;
+            int inset = px(3);
+            int half = (w - 2 * inset) / 2;
+            String[] labels = {"Light", "Dark"};
+            Icons.Kind[] icons = {Icons.Kind.SUN, Icons.Kind.MOON};
+            g2.setFont(Theme.font(Font.BOLD, -1));
+            FontMetrics fm = g2.getFontMetrics();
+            int icon = px(16);
+            int gap = px(6);
+            for (int i = 0; i < 2; i++) {
+                int x = inset + i * half;
+                int segW = i == 0 ? half : w - 2 * inset - half;
+                if (i == selected) {
+                    g2.setColor(Theme.withAlpha(Theme.accent(), Theme.isDark() ? 52 : 36));
+                    g2.fillRoundRect(x, inset, segW, h - 2 * inset, arc - inset, arc - inset);
+                } else if (i == hover) {
+                    g2.setColor(Theme.cardHover());
+                    g2.fillRoundRect(x, inset, segW, h - 2 * inset, arc - inset, arc - inset);
+                }
+                Color fg = i == selected ? Theme.accent() : Theme.dim();
+                int contentW = icon + gap + fm.stringWidth(labels[i]);
+                int cx = x + (segW - contentW) / 2; // icon and label centered as one unit
+                Icons.of(icons[i], 16, fg).paintIcon(this, g2, cx, (h - icon) / 2);
+                g2.setColor(i == selected ? (Theme.isDark() ? Color.WHITE : Theme.mix(Theme.accent(), Color.BLACK, 0.35)) : Theme.dim());
+                g2.drawString(labels[i], cx + icon + gap, (h - fm.getHeight()) / 2 + fm.getAscent());
             }
             g2.dispose();
         }
