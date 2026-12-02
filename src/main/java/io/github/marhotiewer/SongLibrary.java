@@ -11,6 +11,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * The custom songs already present in a songs folder, indexed by their level hash.
@@ -25,8 +29,9 @@ import java.util.Set;
  * if (!library.contains(hash)) { ... download it ... }
  * </pre>
  *
- * <p>Instances are immutable snapshots: scan again to see changes on disk. Requires Java 17+,
- * depends only on {@link BeatmapHasher}.
+ * <p>Folders are hashed in parallel (one thread per CPU core, up to {@value #MAX_THREADS}); the
+ * result does not depend on timing. Instances are immutable snapshots: scan again to see changes
+ * on disk. Requires Java 21+, depends only on {@link BeatmapHasher}.
  */
 public final class SongLibrary {
 
@@ -42,6 +47,11 @@ public final class SongLibrary {
         /** A folder finished hashing (successfully or not). */
         void onFolderScanned(Path folder, int scanned, int total);
     }
+
+    private static final int MAX_THREADS = 8; // hashing is mostly disk reads; more threads do not help
+
+    /** The outcome of hashing one folder: hash on success, error otherwise. */
+    private record Hashed(int index, String hash, String error) { }
 
     private final Path root;
     private final Map<String, Path> foldersByHash;
@@ -72,18 +82,34 @@ public final class SongLibrary {
         }
 
         List<Path> folders = listSongFolders(root);
-        int scanned = 0;
-        for (Path folder : folders) {
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Scan cancelled");
+        Hashed[] results = new Hashed[folders.size()];
 
-            try {
-                foldersByHash.putIfAbsent(BeatmapHasher.hash(folder), folder); // first copy wins on duplicates
-            } catch (IOException | RuntimeException e) {
-                unreadable.add(new UnreadableFolder(folder, e.getMessage() != null ? e.getMessage() : e.toString()));
+        int threads = Math.clamp(Runtime.getRuntime().availableProcessors(), 1, MAX_THREADS);
+        ExecutorService pool = Executors.newFixedThreadPool(threads, Thread.ofPlatform().daemon().factory());
+        try {
+            ExecutorCompletionService<Hashed> hashing = new ExecutorCompletionService<>(pool);
+            for (int i = 0; i < folders.size(); i++) {
+                int index = i;
+                hashing.submit(() -> hashFolder(index, folders.get(index)));
             }
+            // progress is reported here, on the calling thread, as each folder finishes
+            for (int scanned = 1; scanned <= folders.size(); scanned++) {
+                Hashed result = take(hashing);
+                results[result.index()] = result;
+                notifyScanned(progress, folders.get(result.index()), scanned, folders.size());
+            }
+        } finally {
+            pool.shutdownNow(); // on cancel: stop the remaining work
+        }
 
-            scanned++;
-            notifyScanned(progress, folder, scanned, folders.size());
+        // build the index in folder order, so "first copy wins" on duplicates is deterministic
+        for (Hashed result : results) {
+            Path folder = folders.get(result.index());
+            if (result.hash() != null) {
+                foldersByHash.putIfAbsent(result.hash(), folder);
+            } else {
+                unreadable.add(new UnreadableFolder(folder, result.error()));
+            }
         }
         return new SongLibrary(root, foldersByHash, unreadable);
     }
@@ -116,6 +142,22 @@ public final class SongLibrary {
     /** Folders that could not be hashed. */
     public List<UnreadableFolder> unreadable() {
         return unreadable;
+    }
+
+    private static Hashed hashFolder(int index, Path folder) {
+        try {
+            return new Hashed(index, BeatmapHasher.hash(folder), null);
+        } catch (IOException | RuntimeException e) {
+            return new Hashed(index, null, e.getMessage() != null ? e.getMessage() : e.toString());
+        }
+    }
+
+    private static Hashed take(ExecutorCompletionService<Hashed> hashing) throws InterruptedException {
+        try {
+            return hashing.take().get(); // hashFolder never throws, so this only fails on errors like OOM
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Hashing failed unexpectedly", e.getCause());
+        }
     }
 
     // A misbehaving listener (e.g. a GUI exception) must never break the scan.

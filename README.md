@@ -23,23 +23,14 @@ Use it with a simple dark GUI, or headless from the command line.
 
 ## Build a release
 
-Pick whichever is easiest:
-
-- **IntelliJ IDEA:** run the *Build release jar* configuration.
-- **Windows:** double-click `build-release.cmd` (it shows the jar in Explorer when done).
-- **Linux/macOS:** run `./build-release.sh`.
-
-All three produce `target/RankedScraper.jar`: one self-contained jar with every
-dependency inside. That single file is all you need to send to someone. They
-only need Java 21 or newer installed, and then double-click it.
-
-**Publishing on GitHub:** go to *Actions → Release → Run workflow* and enter a
-version (e.g. `1.2.0`). GitHub builds the jar and publishes it as a release
-named `RankedScraper-1.2.0.jar`, with short instructions for whoever
-downloads it. Pushing a tag such as `v1.2.0` does the same.
-
-The scripts use the Maven Wrapper, so Maven does not need to be installed, only
-a JDK (with `JAVA_HOME` set, or `java` on the `PATH`).
+- **On your machine:** in IntelliJ IDEA, run the *Build release jar* configuration.
+  It produces `target/RankedScraper.jar`: one self-contained jar with every
+  dependency inside. That single file is all someone needs; they only need
+  Java 21 or newer installed, and then double-click it.
+- **On GitHub:** go to *Actions → Release → Run workflow* and enter a version
+  (e.g. `1.2.0`). GitHub builds the jar and publishes it as a release named
+  `RankedScraper-1.2.0.jar`, with short instructions for whoever downloads it.
+  Pushing a tag such as `v1.2.0` does the same.
 
 **Dark title bar:** FlatLaf uses a small native library for the dark Windows
 title bar. The jar's manifest enables native access, so this works
@@ -56,27 +47,24 @@ way.
 ### GUI
 
 Double-click `RankedScraper.jar`, or run it without arguments
-(`java -jar target/RankedScraper.jar`).
+(`java -jar RankedScraper.jar`).
 
 1. Type the path to your songs folder or pick it with *Browse…*
    (usually `Beat Saber_Data/CustomLevels`). It is remembered for next time.
-2. Press *Download*. One progress bar walks through the four steps: fetching
-   the ScoreSaber list, fetching the BeatLeader list, checking which songs you
-   already have, and downloading the missing ones.
-3. Downloaded songs appear in the list as they finish. Right-click one to open
-   its folder, view its info or copy its hash; double-click shows its info.
+2. Press *Download*. One progress bar walks through the three steps: fetching
+   the ScoreSaber and BeatLeader ranked lists, checking which songs you already
+   have, and downloading the missing ones.
+3. Downloaded songs appear in the list as they finish, and the list follows
+   them (unless you scroll up). Right-click a song to open its folder, view its
+   info or copy its hash; double-click shows its info.
 
 ### Command line
 
 Pass arguments and it runs headless, without a window:
 
 ```
-RankedScraper -d "D:/Beat Saber/Beat Saber_Data/CustomLevels"
+java -jar RankedScraper.jar -d "D:/Beat Saber/Beat Saber_Data/CustomLevels"
 ```
-
-Run it from this folder: `RankedScraper` in cmd, `.\RankedScraper` in PowerShell,
-`./RankedScraper` on Linux/macOS. Or call the jar directly from anywhere:
-`java -jar path/to/RankedScraper.jar -d <folder>`.
 
 | Option                | Meaning                                              |
 |-----------------------|------------------------------------------------------|
@@ -85,6 +73,15 @@ Run it from this folder: `RankedScraper` in cmd, `.\RankedScraper` in PowerShell
 | `-h`, `--help`        | show help                                            |
 
 Exit code: `0` success, `1` an error occurred or a download failed, `2` invalid arguments.
+
+## Speed
+
+All three steps work in parallel, while staying polite to the services:
+
+- **Ranked lists:** ScoreSaber and BeatLeader are fetched at the same time,
+  several pages at once, limited to 5 requests per second per site.
+- **Checking your songs:** folders are hashed on all CPU cores (up to 8).
+- **Downloading:** 4 maps download at the same time from the BeatSaver CDN.
 
 ## Using the classes in other projects
 

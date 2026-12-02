@@ -3,12 +3,16 @@ package io.github.marhotiewer;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 
 /**
- * Downloads many songs (by hash) one after another using {@link SongDownloader}.
+ * Downloads many songs (by hash) using {@link SongDownloader}, {@value #PARALLEL_DOWNLOADS} at a time.
  *
  * A failing song never stops the batch: every hash ends up as one
  * {@link SongResult}, and the full list is returned in a {@link Summary}.
@@ -16,12 +20,12 @@ import java.util.List;
  * (see {@link SongLibrary}).
  *
  * Progress reporting is optional (pass a {@link ProgressListener} or null).
- * Callbacks run on the thread that called downloadAll(). In a GUI, run
- * downloadAll() on a background thread and hop to the UI thread inside the
+ * Callbacks run on the thread that called downloadAll(), one at a time. In a GUI,
+ * run downloadAll() on a background thread and hop to the UI thread inside the
  * callbacks. To cancel, interrupt that background thread: downloadAll() then
  * throws InterruptedException (already finished downloads stay on disk).
  *
- * Requires Java 17+. Depends only on {@link SongDownloader}.
+ * Requires Java 21+. Depends only on {@link SongDownloader}.
  */
 public class SongBatchDownloader {
 
@@ -50,14 +54,15 @@ public class SongBatchDownloader {
     @FunctionalInterface
     public interface ProgressListener {
 
-        /** A song is about to be downloaded. index is 1-based. */
+        /** A song started downloading. index is its 1-based position in the input. */
         default void onSongStarted(String hash, int index, int total) { }
 
         /** A song finished (successfully or not). completed counts finished songs so far. */
         void onSongFinished(SongResult result, int completed, int total);
     }
 
-    private static final long DELAY_BETWEEN_SONGS_MS = 200; // be polite to the CDN
+    /** Maps come from a CDN, which handles a few parallel downloads easily. */
+    private static final int PARALLEL_DOWNLOADS = 4;
 
     private final SongDownloader downloader;
 
@@ -73,39 +78,57 @@ public class SongBatchDownloader {
      * Downloads every hash into songsRoot (created if missing).
      *
      * @param listener optional progress listener, may be null
+     * @return the results in input order
      * @throws InterruptedException if the calling thread is interrupted (cancel)
      */
     public Summary downloadAll(Collection<String> hashes, Path songsRoot,
                                ProgressListener listener) throws InterruptedException {
         ProgressListener progress = listener != null ? listener : (r, done, total) -> { };
+        List<String> input = List.copyOf(hashes);
+        int total = input.size();
+        SongResult[] results = new SongResult[total];
 
-        List<SongResult> results = new ArrayList<>(hashes.size());
-        int total = hashes.size();
-        int index = 0;
+        // Workers only download and post events; the events (and so the listener callbacks)
+        // run here on the calling thread, one at a time.
+        BlockingQueue<Runnable> events = new LinkedBlockingQueue<>();
+        int[] completed = {0};
 
-        for (String hash : hashes) {
-            index++;
-            notifyStarted(progress, hash, index, total);
-
-            SongResult result = downloadOne(hash, songsRoot);
-            results.add(result);
-            notifyFinished(progress, result, index, total);
-
-            if (index < total) Thread.sleep(DELAY_BETWEEN_SONGS_MS);
+        ExecutorService pool = Executors.newFixedThreadPool(PARALLEL_DOWNLOADS, Thread.ofVirtual().factory());
+        try {
+            for (int i = 0; i < total; i++) {
+                int index = i;
+                String hash = input.get(i);
+                pool.execute(() -> {
+                    events.add(() -> notifyStarted(progress, hash, index + 1, total));
+                    SongResult result = downloadOne(hash, songsRoot);
+                    events.add(() -> {
+                        results[index] = result;
+                        notifyFinished(progress, result, ++completed[0], total);
+                    });
+                });
+            }
+            while (completed[0] < total) {
+                events.take().run();
+            }
+        } finally {
+            pool.shutdownNow(); // on cancel: stop the downloads still running
         }
-        return new Summary(List.copyOf(results));
+        return new Summary(List.copyOf(Arrays.asList(results)));
     }
 
-    private SongResult downloadOne(String hash, Path songsRoot) throws InterruptedException {
+    /** Never throws: every outcome, even an unexpected error, becomes a result. */
+    private SongResult downloadOne(String hash, Path songsRoot) {
         try {
             Path folder = downloader.download(hash, songsRoot);
             return new SongResult(hash, Status.DOWNLOADED, folder, null);
         } catch (FileNotFoundException e) {
             return new SongResult(hash, Status.NOT_FOUND, null, e.getMessage());
-        } catch (IOException | RuntimeException e) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); // the batch is being cancelled
+            return new SongResult(hash, Status.FAILED, null, "Cancelled");
+        } catch (IOException | RuntimeException | Error e) {
             return new SongResult(hash, Status.FAILED, null, e.toString());
         }
-        // InterruptedException is deliberately not caught: it cancels the whole batch.
     }
 
     // A misbehaving listener (e.g. a GUI exception) must never break the batch.

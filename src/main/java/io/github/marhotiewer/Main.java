@@ -23,8 +23,8 @@ import java.util.stream.Collectors;
 public class Main {
 
     private static final String USAGE = """
-            Usage: RankedScraper                              (opens the GUI)
-                   RankedScraper -d <songs folder> [options]  (runs headless)
+            Usage: java -jar RankedScraper.jar                              (opens the GUI)
+                   java -jar RankedScraper.jar -d <songs folder> [options]  (runs headless)
 
             Downloads every ranked ScoreSaber and BeatLeader map that is not yet
             in the songs folder. Maps already present are detected by their hash.
@@ -35,7 +35,7 @@ public class Main {
               -h, --help           show this help
 
             Example:
-              RankedScraper -d "D:/Beat Saber/Beat Saber_Data/CustomLevels"
+              java -jar RankedScraper.jar -d "D:/Beat Saber/Beat Saber_Data/CustomLevels"
             """;
 
     private static final int EXIT_OK = 0;
@@ -161,24 +161,10 @@ public class Main {
     }
 
     private static List<RankedSong> scrape() throws IOException, InterruptedException {
-        RankedSongScraper.ProgressListener progress = new RankedSongScraper.ProgressListener() {
-            @Override
-            public void onPlatformStart(Platform platform) {
-                onPageCompleted(platform, 0, 1);
-            }
-
-            @Override
-            public void onPageCompleted(Platform platform, int done, int total) {
-                System.out.printf("\r%-11s %s page %d/%d", platform.getDisplayName(), bar(done, total), done, total);
-            }
-
-            @Override
-            public void onPlatformFinished(Platform platform) {
-                System.out.println();
-            }
-        };
-
-        List<RankedSong> songs = new RankedSongScraper().scrape(progress);
+        System.out.print("Fetching the ScoreSaber and BeatLeader ranked lists…");
+        List<RankedSong> songs = new RankedSongScraper().scrape((done, total) ->
+                System.out.printf("\rRanked lists %s page %d/%d", bar(done, total), done, total));
+        System.out.println();
 
         long both = songs.stream().filter(RankedSong::isRankedOnBoth).count();
         long ssOnly = songs.stream().filter(s -> s.isRankedOn(Platform.SCORESABER) && !s.isRankedOnBoth()).count();
@@ -192,7 +178,7 @@ public class Main {
             throws IOException, InterruptedException {
         System.out.println("Scanning " + songsDir);
         SongLibrary library = SongLibrary.scan(songsDir,
-                (folder, done, total) -> System.out.printf("\rHashing     %s %d/%d", bar(done, total), done, total));
+                (folder, done, total) -> System.out.printf("\rHashing      %s %d/%d", bar(done, total), done, total));
 
         List<RankedSong> missing = songs.stream().filter(s -> !library.contains(s.hash())).toList();
 

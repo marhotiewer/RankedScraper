@@ -13,6 +13,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -34,10 +35,12 @@ import java.util.zip.ZipInputStream;
  * {@code <songsRoot>/<folder name from the response>/}.
  *
  * The zip is downloaded and fully unpacked in memory, and checked (zip-slip, size
- * limits) before anything touches the disk; only then are the files written.
- * No temp files are used. An existing folder is never overwritten: if the name
- * is taken, a short hash suffix is added. If writing fails, the partially
- * written folder is removed. Requires Java 17+, no external dependencies.
+ * limits) before any file is written. No temp files are used. An existing folder is
+ * never overwritten: if the name is taken, a short hash suffix is added. If anything
+ * fails, the new folder is removed again.
+ *
+ * One instance can download several maps at the same time from different threads.
+ * Requires Java 17+, no external dependencies.
  *
  * <pre>
  * Path folder = new SongDownloader().download("0123...40 hex chars", Path.of("D:/songs"));
@@ -100,38 +103,39 @@ public class SongDownloader {
         Path root = songsRoot.toAbsolutePath().normalize();
         Files.createDirectories(root);
 
-        Path target = freeFolder(root, folderName, normalizedHash);
-
-        // Unpack fully in memory first, so a corrupt or malicious zip never writes anything.
-        Map<Path, byte[]> files = unzip(response.body(), target);
-        if (files.isEmpty()) {
-            throw new IOException("Downloaded zip contained no files: " + normalizedHash);
-        }
-
+        Path target = claimFolder(root, folderName, normalizedHash);
         try {
+            // Unpack fully in memory first, so a corrupt or malicious zip never writes a file.
+            Map<Path, byte[]> files = unzip(response.body(), target);
+            if (files.isEmpty()) {
+                throw new IOException("Downloaded zip contained no files: " + normalizedHash);
+            }
             for (Map.Entry<Path, byte[]> file : files.entrySet()) {
                 Files.createDirectories(file.getKey().getParent());
                 Files.write(file.getKey(), file.getValue());
             }
         } catch (IOException | RuntimeException e) {
-            deleteRecursivelyQuietly(target); // target is always a new folder, so this is safe
+            deleteRecursivelyQuietly(target); // we created target ourselves, so this is safe
             throw e;
         }
         return target;
     }
 
     /**
-     * Picks a folder name that does not exist yet. An existing folder with the same name holds
-     * a different map or map version, so it is never merged into or overwritten.
+     * Creates a new, empty folder for the map and returns it. An existing folder with the same
+     * name holds a different map or map version, so it is never merged into or overwritten: a
+     * short hash suffix is added instead. Creating the folder is atomic, so two downloads running
+     * at the same time can never end up in the same folder.
      */
-    private static Path freeFolder(Path root, String folderName, String hash) throws IOException {
-        Path candidate = root.resolve(folderName);
-        if (!Files.exists(candidate)) return candidate;
-
+    private static Path claimFolder(Path root, String folderName, String hash) throws IOException {
         String withHash = folderName + " (" + hash.substring(0, 8) + ")";
-        for (int i = 1; i <= 100; i++) {
-            candidate = root.resolve(i == 1 ? withHash : withHash + " " + i);
-            if (!Files.exists(candidate)) return candidate;
+        for (int i = 0; i <= 100; i++) {
+            Path candidate = root.resolve(i == 0 ? folderName : i == 1 ? withHash : withHash + " " + i);
+            try {
+                return Files.createDirectory(candidate);
+            } catch (FileAlreadyExistsException e) {
+                // taken: try the next name
+            }
         }
         throw new IOException("No free folder name for " + folderName + " in " + root);
     }

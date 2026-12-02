@@ -37,7 +37,7 @@ import java.util.Map;
 public final class BeatmapHasher {
 
     private static final String INFO_FILENAME = "Info.dat";
-    private static final int BUFFER_SIZE = 8192;
+    private static final int BUFFER_SIZE = 64 * 1024; // v4 maps hash the audio file too
     private static final char[] HEX = "0123456789abcdef".toCharArray();
 
     private BeatmapHasher() {

@@ -30,7 +30,7 @@ jobs:
           cache: maven
 
       - name: Build the jar
-        run: ./mvnw -B clean package
+        run: mvn -B clean package
 
       - name: Publish the release
         env:

@@ -8,7 +8,6 @@ import io.github.marhotiewer.SongBatchDownloader.SongResult;
 import io.github.marhotiewer.SongBatchDownloader.Status;
 
 import javax.swing.*;
-import javax.swing.border.EmptyBorder;
 import javax.swing.plaf.DimensionUIResource;
 import java.awt.*;
 import java.awt.datatransfer.StringSelection;
@@ -38,7 +37,7 @@ import static io.github.marhotiewer.Ui.*;
 @SuppressWarnings("serial") // Swing components are never serialized here
 public final class MainWindow extends JFrame {
 
-    private static final int STEPS = 4; // ScoreSaber, BeatLeader, scan folder, download
+    private static final int STEPS = 3; // ranked lists, scan folder, download
     private static final String PREF_SONGS_DIR = "songsDir";
     private static final String START_TEXT = "Download";
     private static final String CANCEL_TEXT = "Cancel";
@@ -55,6 +54,7 @@ public final class MainWindow extends JFrame {
     private final JLabel counterLabel = new JLabel();
     private final JProgressBar progressBar = new JProgressBar();
     private final JLabel countLabel = new JLabel();
+    private final JScrollPane listScroll = new JScrollPane();
     private final DefaultListModel<DownloadedSong> songsModel = new DefaultListModel<>();
     private final JList<DownloadedSong> songList = new JList<>(songsModel) {
         @Override
@@ -149,7 +149,7 @@ public final class MainWindow extends JFrame {
         folderRow.add(buttons, BorderLayout.EAST);
 
         // list
-        JScrollPane listScroll = new JScrollPane(songList);
+        listScroll.setViewportView(songList);
         listScroll.putClientProperty("JScrollPane.smoothScrolling", true);
 
         // footer: [ Step 2 of 4 · Fetching ...          page 3 / 80 ]
@@ -242,7 +242,7 @@ public final class MainWindow extends JFrame {
         try {
             List<RankedSong> songs = scrape();
 
-            step(3, "Checking which songs you already have");
+            step(2, "Checking which songs you already have");
             SongLibrary library = SongLibrary.scan(folder,
                     (f, done, total) -> progress(done, total, done + " / " + total));
             List<RankedSong> missing = songs.stream().filter(s -> !library.contains(s.hash())).toList();
@@ -252,7 +252,7 @@ public final class MainWindow extends JFrame {
                 return;
             }
 
-            step(4, "Downloading " + missing.size() + " missing songs");
+            step(3, "Downloading " + missing.size() + " missing songs");
             SongBatchDownloader.Summary summary = download(missing, folder);
 
             String result = String.format("Done. %d downloaded, %d not found on BeatSaver, %d failed.",
@@ -272,17 +272,8 @@ public final class MainWindow extends JFrame {
     }
 
     private List<RankedSong> scrape() throws IOException, InterruptedException {
-        return new RankedSongScraper().scrape(new RankedSongScraper.ProgressListener() {
-            @Override
-            public void onPlatformStart(Platform platform) {
-                step(platform.ordinal() + 1, "Fetching the " + platform.getDisplayName() + " ranked list");
-            }
-
-            @Override
-            public void onPageCompleted(Platform platform, int done, int total) {
-                progress(done, total, "page " + done + " / " + total);
-            }
-        });
+        step(1, "Fetching the ScoreSaber and BeatLeader ranked lists");
+        return new RankedSongScraper().scrape((done, total) -> progress(done, total, "page " + done + " / " + total));
     }
 
     private SongBatchDownloader.Summary download(List<RankedSong> missing, Path folder) throws InterruptedException {
@@ -292,9 +283,9 @@ public final class MainWindow extends JFrame {
         return new SongBatchDownloader().downloadAll(hashes, folder, new SongBatchDownloader.ProgressListener() {
             @Override
             public void onSongStarted(String hash, int index, int total) {
+                // several songs download at once: show the latest; the bar follows finished songs
                 String name = byHash.get(hash).name();
-                ui(() -> stepLabel.setText("Step 4 of " + STEPS + "  ·  Downloading " + name));
-                progress(index - 1, total, index + " / " + total);
+                ui(() -> stepLabel.setText("Step 3 of " + STEPS + "  ·  Downloading " + name));
             }
 
             @Override
@@ -302,10 +293,7 @@ public final class MainWindow extends JFrame {
                 progress(completed, total, completed + " / " + total);
                 if (result.status() == Status.DOWNLOADED) {
                     DownloadedSong item = new DownloadedSong(byHash.get(result.hash()), result.folder());
-                    ui(() -> {
-                        songsModel.addElement(item);
-                        updateCount();
-                    });
+                    ui(() -> addSong(item));
                 }
             }
         });
@@ -366,6 +354,21 @@ public final class MainWindow extends JFrame {
     }
 
     // ---------------------------------------------------------------- dialogs (EDT)
+
+    /**
+     * Adds a song to the list. If the list was scrolled to the bottom, it follows the new song;
+     * if you scrolled up to look at something, it stays where you are.
+     */
+    private void addSong(DownloadedSong item) {
+        JScrollBar bar = listScroll.getVerticalScrollBar();
+        boolean atBottom = bar.getValue() + bar.getVisibleAmount() >= bar.getMaximum() - px(GAP);
+        songsModel.addElement(item);
+        updateCount();
+        if (atBottom) {
+            int last = songsModel.size() - 1;
+            songList.ensureIndexIsVisible(last);
+        }
+    }
 
     private void updateCount() {
         int n = songsModel.size();
