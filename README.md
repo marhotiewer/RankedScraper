@@ -4,6 +4,23 @@ Downloads every ranked ScoreSaber and BeatLeader Beat Saber map that is not yet
 in your songs folder. Songs you already have are recognised by their level hash,
 so renamed folders are detected too and nothing is downloaded twice.
 
+Use it with a simple dark GUI, or headless from the command line.
+
+<p align="center">
+  <img src="docs/screenshots/downloading.png" width="720" alt="RankedScraper downloading missing songs">
+</p>
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/context-menu.png" width="420" alt="Right-click menu on a song"></td>
+    <td align="center"><img src="docs/screenshots/song-info.png" width="420" alt="Song info dialog"></td>
+  </tr>
+  <tr>
+    <td align="center">Right-click a song to open its folder, view its info or copy its hash</td>
+    <td align="center">Song info: cover, BPM, difficulties, hash and folder</td>
+  </tr>
+</table>
+
 ## Build
 
 Requires Java 27 and Maven.
@@ -22,13 +39,22 @@ Java's "restricted method" warning, so no warning is printed either way.
 
 ## Run
 
-**GUI:** double-click `RankedScraper.jar`, or run it without arguments
-(`java -jar target/RankedScraper.jar`). Pick your songs folder, press
-*Download missing songs* and watch the songs appear in the list. Right-click
-a song to open its folder, view its details or copy its hash. The folder you
-used last is remembered.
+### GUI
 
-**Command line:** pass arguments and it runs headless, without a window:
+Double-click `RankedScraper.jar`, or run it without arguments
+(`java -jar target/RankedScraper.jar`).
+
+1. Type the path to your songs folder or pick it with *Browse…*
+   (usually `Beat Saber_Data/CustomLevels`). It is remembered for next time.
+2. Press *Download*. One progress bar walks through the four steps: fetching
+   the ScoreSaber list, fetching the BeatLeader list, checking which songs you
+   already have, and downloading the missing ones.
+3. Downloaded songs appear in the list as they finish. Right-click one to open
+   its folder, view its info or copy its hash; double-click shows its info.
+
+### Command line
+
+Pass arguments and it runs headless, without a window:
 
 ```
 RankedScraper -d "D:/Beat Saber/Beat Saber_Data/CustomLevels"
@@ -48,8 +74,8 @@ Exit code: `0` success, `1` an error occurred or a download failed, `2` invalid 
 
 ## Using the classes in other projects
 
-Every class except `Main` is self-contained and can be copied on its own
-(along with what it depends on):
+These classes are self-contained and can be copied on their own (along with
+what they depend on):
 
 | Class                 | Does                                                   | Depends on              |
 |-----------------------|--------------------------------------------------------|-------------------------|
@@ -58,11 +84,12 @@ Every class except `Main` is self-contained and can be copied on its own
 | `SongDownloader`      | download + extract one map by hash from BeatSaver      | nothing                 |
 | `SongBatchDownloader` | download many hashes, one result per song              | `SongDownloader`        |
 | `RankedSongScraper`   | ranked song list from ScoreSaber and BeatLeader        | Jackson                 |
-| `FolderOpener`        | open a folder in Explorer / Finder / file manager      | nothing                 |
 | `MapInfo`             | cover, BPM and difficulties from a map's `Info.dat`    | Jackson                 |
+| `FolderOpener`        | open a folder in Explorer / Finder / file manager      | nothing                 |
 
-`MainWindow` (the Swing GUI, dark FlatLaf theme) and `Main` are the two
-front ends built on top of these.
+The front ends are built on top of these: `Main` (entry point and command
+line) and the Swing GUI (`MainWindow`, `SongInfoDialog` and `Ui`, using the
+dark FlatLaf theme).
 
 All long-running methods follow the same rules, which makes them easy to put
 behind a GUI:
