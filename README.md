@@ -14,6 +14,12 @@ mvn package
 
 This creates `target/RankedScraper.jar`, a single runnable jar (Windows, macOS and Linux).
 
+**IntelliJ IDEA:** use the shared *RankedScraper* run configuration. It passes
+`--enable-native-access=ALL-UNNAMED`, which FlatLaf needs for its native window
+integration (e.g. the dark Windows title bar); without it Java prints a
+"restricted method" warning. The jar sets this in its manifest, so
+`java -jar` needs nothing extra.
+
 ## Run
 
 **GUI:** double-click `RankedScraper.jar`, or run it without arguments
@@ -54,7 +60,7 @@ Every class except `Main` is self-contained and can be copied on its own
 | `RankedSongScraper`   | ranked song list from ScoreSaber and BeatLeader        | Jackson                 |
 | `FolderOpener`        | open a folder in Explorer / Finder / file manager      | nothing                 |
 
-`MainWindow` (the Swing GUI, styled with FlatLaf) and `Main` are the two
+`MainWindow` (the Swing GUI, dark FlatLaf theme) and `Main` are the two
 front ends built on top of these.
 
 All long-running methods follow the same rules, which makes them easy to put
