@@ -21,21 +21,30 @@ Use it with a simple dark GUI, or headless from the command line.
   </tr>
 </table>
 
-## Build
+## Build a release
 
-Requires Java 27 and Maven.
+Pick whichever is easiest:
 
-```
-mvn package
-```
+- **IntelliJ IDEA:** run the *Build release jar* configuration.
+- **Windows:** double-click `build-release.cmd` (it shows the jar in Explorer when done).
+- **Linux/macOS:** run `./build-release.sh`.
 
-This creates `target/RankedScraper.jar`, a single runnable jar (Windows, macOS and Linux).
+All three produce `target/RankedScraper.jar`: one self-contained jar with every
+dependency inside. That single file is all you need to send to someone. They
+only need Java 21 or newer installed, and then double-click it.
 
-**IntelliJ IDEA:** use the shared *RankedScraper* run configuration. It passes
-`--enable-native-access=ALL-UNNAMED`, which lets FlatLaf use its native window
-integration (the dark Windows title bar). The jar enables this in its manifest.
-When started without it, the app skips the native part instead of triggering
-Java's "restricted method" warning, so no warning is printed either way.
+The scripts use the Maven Wrapper, so Maven does not need to be installed, only
+a JDK (with `JAVA_HOME` set, or `java` on the `PATH`).
+
+**Dark title bar:** FlatLaf uses a small native library for the dark Windows
+title bar. The jar's manifest enables native access, so this works
+automatically when the jar is double-clicked or run with `java -jar`.
+
+**Developing in IntelliJ IDEA:** use the shared *RankedScraper* run
+configuration. It passes `--enable-native-access=ALL-UNNAMED` for the same
+reason. When started without it, the app skips the native part instead of
+triggering Java's "restricted method" warning, so no warning is printed either
+way.
 
 ## Run
 

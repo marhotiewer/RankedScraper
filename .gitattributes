@@ -1,2 +1,4 @@
 *.cmd text eol=crlf
 RankedScraper text eol=lf
+mvnw text eol=lf
+*.sh text eol=lf
