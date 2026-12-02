@@ -55,6 +55,17 @@
                     <argLine>-Djava.awt.headless=true</argLine>
                 </configuration>
             </plugin>
+            <!-- Maven first builds a plain jar of the app's own classes, which the shade plugin below turns into
+                 the runnable one. Keep that intermediate jar in target/build-steps, so target/ only holds the
+                 jar to run and share. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.2</version>
+                <configuration>
+                    <outputDirectory>${project.build.directory}/build-steps</outputDirectory>
+                </configuration>
+            </plugin>
             <!-- `mvn package` builds target/RankedScraper.jar: one runnable jar including all dependencies -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
