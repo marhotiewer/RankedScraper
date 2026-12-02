@@ -18,7 +18,7 @@ import java.util.Set;
  * <p>Every direct sub-folder of the songs folder is hashed with {@link BeatmapHasher}. Folders
  * that cannot be hashed (no {@code Info.dat}, broken JSON, unreadable files, ...) are not
  * treated as installed; they are listed in {@link #unreadable()} instead. Folders whose name
- * starts with a dot are ignored (these are temporary or hidden folders).
+ * starts with a dot are ignored (hidden folders).
  *
  * <pre>
  * SongLibrary library = SongLibrary.scan(Path.of("Beat Saber_Data/CustomLevels"), null);

@@ -1,9 +1,9 @@
 package io.github.marhotiewer;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.net.http.HttpClient;
@@ -13,14 +13,14 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -33,11 +33,11 @@ import java.util.zip.ZipInputStream;
  * Downloads a Beat Saber map zip by hash and extracts it into
  * {@code <songsRoot>/<folder name from the response>/}.
  *
- * The zip is downloaded and unpacked entirely in memory; only the extracted
- * files are written to disk. Extraction happens in a hidden temp folder that is
- * moved into place when complete, and an existing folder is never overwritten:
- * if the name is taken, a short hash suffix is added. Requires Java 11+, no
- * external dependencies.
+ * The zip is downloaded and fully unpacked in memory, and checked (zip-slip, size
+ * limits) before anything touches the disk; only then are the files written.
+ * No temp files are used. An existing folder is never overwritten: if the name
+ * is taken, a short hash suffix is added. If writing fails, the partially
+ * written folder is removed. Requires Java 11+, no external dependencies.
  *
  * <pre>
  * Path folder = new SongDownloader().download("0123...40 hex chars", Path.of("D:/songs"));
@@ -50,10 +50,8 @@ public class SongDownloader {
 
     private static final int MAX_ATTEMPTS = 4;
     private static final long MAX_DOWNLOAD_BYTES = 200L * 1024 * 1024;   // compressed size cap
-    private static final long MAX_EXTRACTED_BYTES = 1024L * 1024 * 1024; // zip-bomb guard
+    private static final long MAX_EXTRACTED_BYTES = 512L * 1024 * 1024;  // zip-bomb guard (held in memory)
     private static final int MAX_FOLDER_NAME_LENGTH = 150;               // keeps Windows paths sane
-    /** Temp folders start with a dot so {@link SongLibrary} and most tools ignore them. */
-    private static final String TEMP_PREFIX = ".download-";
 
     private static final Set<String> WINDOWS_RESERVED = Set.of(
             "CON", "PRN", "AUX", "NUL",
@@ -102,22 +100,24 @@ public class SongDownloader {
         Path root = songsRoot.toAbsolutePath().normalize();
         Files.createDirectories(root);
 
-        // Extract into a hidden temp folder first and move it into place only once complete,
-        // so a crash or cancel never leaves a half-extracted song that looks installed.
-        Path temp = root.resolve(TEMP_PREFIX + normalizedHash);
-        deleteRecursivelyQuietly(temp); // leftover from an earlier, aborted run
-        try {
-            Files.createDirectories(temp);
-            int files = extract(response.body(), temp);
-            if (files == 0) {
-                throw new IOException("Downloaded zip contained no files: " + normalizedHash);
-            }
-            Path target = freeFolder(root, folderName, normalizedHash);
-            move(temp, target);
-            return target;
-        } finally {
-            deleteRecursivelyQuietly(temp); // no-op after a successful move
+        Path target = freeFolder(root, folderName, normalizedHash);
+
+        // Unpack fully in memory first, so a corrupt or malicious zip never writes anything.
+        Map<Path, byte[]> files = unzip(response.body(), target);
+        if (files.isEmpty()) {
+            throw new IOException("Downloaded zip contained no files: " + normalizedHash);
         }
+
+        try {
+            for (Map.Entry<Path, byte[]> file : files.entrySet()) {
+                Files.createDirectories(file.getKey().getParent());
+                Files.write(file.getKey(), file.getValue());
+            }
+        } catch (IOException | RuntimeException e) {
+            deleteRecursivelyQuietly(target); // target is always a new folder, so this is safe
+            throw e;
+        }
+        return target;
     }
 
     /**
@@ -136,13 +136,6 @@ public class SongDownloader {
         throw new IOException("No free folder name for " + folderName + " in " + root);
     }
 
-    private static void move(Path from, Path to) throws IOException {
-        try {
-            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(from, to);
-        }
-    }
 
     // ---------------------------------------------------------------- download
 
@@ -200,17 +193,21 @@ public class SongDownloader {
 
     // ---------------------------------------------------------------- extraction
 
-    /** Unpacks the zip bytes into targetDir. Returns the number of files written. */
-    private static int extract(byte[] zipBytes, Path targetDir) throws IOException {
-        int fileCount = 0;
+    /**
+     * Unpacks the zip bytes in memory. Returns the absolute output path of every file
+     * (inside targetDir) mapped to its contents, in zip order. Nothing is written to disk.
+     */
+    private static Map<Path, byte[]> unzip(byte[] zipBytes, Path targetDir) throws IOException {
+        Map<Path, byte[]> files = new LinkedHashMap<>();
         long totalBytes = 0;
         byte[] buffer = new byte[16 * 1024];
 
         try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8)) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
-                String entryName = entry.getName().replace('\\', '/');
+                if (entry.isDirectory()) continue; // folders are created as needed when writing
 
+                String entryName = entry.getName().replace('\\', '/');
                 Path out;
                 try {
                     out = targetDir.resolve(entryName).normalize();
@@ -218,30 +215,23 @@ public class SongDownloader {
                     throw new IOException("Zip entry has an invalid name for this file system: " + entryName, e);
                 }
                 // zip-slip protection: nothing may land outside the target folder
-                if (!out.startsWith(targetDir)) {
+                if (!out.startsWith(targetDir) || out.equals(targetDir)) {
                     throw new IOException("Blocked zip entry outside target folder: " + entryName);
                 }
 
-                if (entry.isDirectory()) {
-                    Files.createDirectories(out);
-                    continue;
-                }
-
-                Files.createDirectories(out.getParent());
-                try (OutputStream os = Files.newOutputStream(out)) {
-                    int read;
-                    while ((read = zis.read(buffer)) != -1) {
-                        totalBytes += read;
-                        if (totalBytes > MAX_EXTRACTED_BYTES) {
-                            throw new IOException("Extracted size exceeds limit, aborting");
-                        }
-                        os.write(buffer, 0, read);
+                ByteArrayOutputStream content = new ByteArrayOutputStream();
+                int read;
+                while ((read = zis.read(buffer)) != -1) {
+                    totalBytes += read;
+                    if (totalBytes > MAX_EXTRACTED_BYTES) {
+                        throw new IOException("Extracted size exceeds limit, aborting");
                     }
+                    content.write(buffer, 0, read);
                 }
-                fileCount++;
+                files.put(out, content.toByteArray());
             }
         }
-        return fileCount;
+        return files;
     }
 
     // ---------------------------------------------------------------- folder name
