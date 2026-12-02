@@ -19,11 +19,16 @@
             <artifactId>jackson-databind</artifactId>
             <version>2.23.0</version>
         </dependency>
+        <dependency>
+            <groupId>com.formdev</groupId>
+            <artifactId>flatlaf</artifactId>
+            <version>3.8</version>
+        </dependency>
     </dependencies>
 
     <build>
         <plugins>
-            <!-- `mvn package` builds target/RankedScraper.jar: one runnable jar including Jackson -->
+            <!-- `mvn package` builds target/RankedScraper.jar: one runnable jar including all dependencies -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>

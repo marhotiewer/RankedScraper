@@ -5,6 +5,7 @@ import io.github.marhotiewer.RankedSongScraper.RankedSong;
 import io.github.marhotiewer.SongBatchDownloader.SongResult;
 import io.github.marhotiewer.SongBatchDownloader.Status;
 
+import java.awt.GraphicsEnvironment;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -15,13 +16,15 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Command line front end: downloads every ranked ScoreSaber/BeatLeader song that is
- * not yet in the given songs folder. Run with --help for usage.
+ * Entry point. Without arguments the GUI ({@link MainWindow}) opens; with arguments it runs
+ * headless as a command line tool that downloads every ranked ScoreSaber/BeatLeader song
+ * that is not yet in the given songs folder. Run with --help for usage.
  */
 public class Main {
 
     private static final String USAGE = """
-            Usage: RankedScraper -d <songs folder> [options]
+            Usage: RankedScraper                              (opens the GUI)
+                   RankedScraper -d <songs folder> [options]  (runs headless)
 
             Downloads every ranked ScoreSaber and BeatLeader map that is not yet
             in the songs folder. Maps already present are detected by their hash.
@@ -49,12 +52,16 @@ public class Main {
     }
 
     public static void main(String[] args) {
+        if (args.length == 0 && !GraphicsEnvironment.isHeadless()) {
+            MainWindow.open(); // the JVM exits when the window is closed
+            return;
+        }
         System.exit(run(args));
     }
 
     /** Runs the tool and returns the process exit code. */
     static int run(String[] args) {
-        if (args.length == 0) {
+        if (args.length == 0) { // no display available for the GUI
             System.err.print(USAGE);
             return EXIT_USAGE;
         }

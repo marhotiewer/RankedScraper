@@ -12,9 +12,17 @@ Requires Java 27 and Maven.
 mvn package
 ```
 
-This creates `target/RankedScraper.jar`, a single runnable jar.
+This creates `target/RankedScraper.jar`, a single runnable jar (Windows, macOS and Linux).
 
 ## Run
+
+**GUI:** double-click `RankedScraper.jar`, or run it without arguments
+(`java -jar target/RankedScraper.jar`). Pick your songs folder, press
+*Download missing songs* and watch the songs appear in the list. Right-click
+a song to open its folder, view its details or copy its hash. The folder you
+used last is remembered.
+
+**Command line:** pass arguments and it runs headless, without a window:
 
 ```
 RankedScraper -d "D:/Beat Saber/Beat Saber_Data/CustomLevels"
@@ -44,6 +52,10 @@ Every class except `Main` is self-contained and can be copied on its own
 | `SongDownloader`      | download + extract one map by hash from BeatSaver      | nothing                 |
 | `SongBatchDownloader` | download many hashes, one result per song              | `SongDownloader`        |
 | `RankedSongScraper`   | ranked song list from ScoreSaber and BeatLeader        | Jackson                 |
+| `FolderOpener`        | open a folder in Explorer / Finder / file manager      | nothing                 |
+
+`MainWindow` (the Swing GUI, styled with FlatLaf) and `Main` are the two
+front ends built on top of these.
 
 All long-running methods follow the same rules, which makes them easy to put
 behind a GUI:
