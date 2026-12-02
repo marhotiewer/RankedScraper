@@ -539,7 +539,7 @@ final class Widgets {
     /** A thin rounded progress line in a given color. */
     static final class Meter extends JComponent {
         private double fraction;
-        private Supplier<Color> color;
+        private final Supplier<Color> color;
 
         Meter(Supplier<Color> color) {
             this.color = color;
@@ -550,11 +550,6 @@ final class Widgets {
 
         void setFraction(double f) {
             fraction = Double.isNaN(f) ? 0 : Math.clamp(f, 0, 1);
-            repaint();
-        }
-
-        void setColor(Supplier<Color> c) {
-            color = c;
             repaint();
         }
 

@@ -33,6 +33,14 @@ public final class App {
             // Skip it instead: everything still works, only the dark Windows title bar is lost.
             System.setProperty(FlatSystemProperties.USE_NATIVE_LIBRARY, "false");
         }
+        System.setProperty("apple.awt.application.name", "RankedScraper"); // the macOS menu bar
+        // anything unexpected also lands in the Activity log, where people can see and report it
+        Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {
+            e.printStackTrace();
+            SwingUtilities.invokeLater(() -> {
+                if (frame != null) frame.reportUnexpected(e);
+            });
+        });
         SwingUtilities.invokeLater(() -> {
             settings = new Settings();
             System.setProperty("apple.awt.application.appearance",
@@ -51,7 +59,13 @@ public final class App {
         settings.setAccent(accent);
         setLookAndFeel(theme, accent);
         FlatLaf.updateUI();
-        for (Window w : Window.getWindows()) w.repaint();
+        for (Window w : Window.getWindows()) {
+            if (w instanceof javax.swing.RootPaneContainer c) { // the macOS title bar follows the theme
+                c.getRootPane().putClientProperty("apple.awt.windowAppearance",
+                        theme == Settings.Theme.DARK ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua");
+            }
+            w.repaint();
+        }
         if (frame != null) frame.themeChanged();
     }
 

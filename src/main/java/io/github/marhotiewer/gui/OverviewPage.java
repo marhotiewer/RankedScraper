@@ -87,8 +87,10 @@ final class OverviewPage extends Page {
         add(Widgets.scroll(grid), BorderLayout.CENTER);
 
         ctx.state().addListener(change -> {
-            if (change != AppState.Change.JOB) refresh.restart();
-            else updateHeroButtons();
+            // at most one rebuild per 120 ms: restarting the timer instead would postpone it for as
+            // long as progress keeps arriving (e.g. during a scan)
+            if (!refresh.isRunning()) refresh.start();
+            if (change == AppState.Change.JOB) updateHeroButtons(); // enable or disable at once
         });
         ctx.covers().addListener(recent::repaint);
         rebuild();
@@ -198,10 +200,14 @@ final class OverviewPage extends Page {
             ring.set(0, "–", "no folder");
             heroTitle.setText(Format.count(total) + " ranked maps");
             heroText.setText("<html>Choose your songs folder to see which ones you already have.</html>");
-        } else if (!s.libraryScanned()) {
+        } else if (!s.libraryScanned() && s.busy()) {
             ring.set(0, "…", "scanning");
             heroTitle.setText(Format.count(total) + " ranked maps");
             heroText.setText("<html>Checking which ones are in your songs folder…</html>");
+        } else if (!s.libraryScanned()) {
+            ring.set(0, "–", "not scanned");
+            heroTitle.setText(Format.count(total) + " ranked maps");
+            heroText.setText("<html>Your songs folder has not been scanned yet. See Activity if a scan failed.</html>");
         } else {
             double fraction = total == 0 ? 0 : (double) have / total;
             ring.set(fraction, Format.percent(fraction), "of the pool");
@@ -220,7 +226,8 @@ final class OverviewPage extends Page {
             libraryCount.setText("No folder");
             libraryText.setText("Pick your CustomLevels folder");
         } else {
-            libraryCount.setText(s.libraryScanned() ? Format.plural(s.librarySize(), "song", "songs") : "Scanning…");
+            libraryCount.setText(s.libraryScanned() ? Format.plural(s.librarySize(), "song", "songs")
+                    : s.busy() ? "Scanning…" : "Not scanned");
             int other = s.librarySize() - have;
             libraryText.setText(s.libraryScanned()
                     ? Format.count(have) + " ranked · " + Format.count(Math.max(0, other)) + " other"
@@ -252,12 +259,16 @@ final class OverviewPage extends Page {
             heroPrimary.setText("Choose songs folder");
             heroPrimary.setIcon(Icons.of(Icons.Kind.FOLDER, 16, Color.WHITE));
             heroSecondary.setVisible(true);
+        } else if (!s.libraryScanned() && !busy) {
+            heroPrimary.setText("Scan folder");
+            heroPrimary.setIcon(Icons.of(Icons.Kind.SEARCH, 16, Color.WHITE));
+            heroSecondary.setVisible(true);
         } else {
             heroPrimary.setText(missing == 0 ? "Up to date" : "Download " + Format.count(missing) + " missing");
             heroPrimary.setIcon(Icons.of(missing == 0 ? Icons.Kind.CHECK : Icons.Kind.DOWNLOAD, 16, Color.WHITE));
             heroSecondary.setVisible(true);
         }
-        heroPrimary.setEnabled(!busy && (!s.hasSongs() || s.songsDir() == null || (missing > 0 && s.libraryScanned())));
+        heroPrimary.setEnabled(!busy && (!s.hasSongs() || s.songsDir() == null || !s.libraryScanned() || missing > 0));
         heroSecondary.setEnabled(!busy);
         Widgets.restylePrimary(heroPrimary);
     }
@@ -266,6 +277,7 @@ final class OverviewPage extends Page {
         AppState s = ctx.state();
         if (!s.hasSongs()) ctx.controller().sync();
         else if (s.songsDir() == null) ctx.frame().chooseSongsFolder();
+        else if (!s.libraryScanned()) ctx.controller().scan();
         else ctx.controller().downloadMissing();
     }
 

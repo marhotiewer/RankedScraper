@@ -16,8 +16,8 @@ detected too and nothing is downloaded twice.
     <td align="center"><img src="docs/screenshots/details.png" width="420" alt="Song details"></td>
   </tr>
   <tr>
-    <td align="center">Browse, search and filter every ranked map</td>
-    <td align="center">Every ranked difficulty with its stars and leaderboard</td>
+    <td align="center">Browse, search and filter every ranked map, with your scores</td>
+    <td align="center">Every ranked difficulty with its stars and your score</td>
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/downloads.png" width="420" alt="Live downloads"></td>
@@ -97,8 +97,11 @@ on macOS and `~/.local/share/RankedScraper` on Linux. Settings → *App data* op
   `mvn clean package`. It runs the tests and produces `target/RankedScraper.jar`: one
   self-contained jar with every dependency inside.
 - **On GitHub:** go to *Actions → Release → Run workflow* and enter a version (e.g. `2.0.0`).
-  GitHub builds the jar and publishes it as a release. Pushing a tag such as `v2.0.0` does the same.
+  GitHub builds and tests the jar with that version built in (the app shows it in the sidebar)
+  and publishes it as `RankedScraper-2.0.0.jar`. Pushing a tag such as `v2.0.0` does the same.
   Every push and pull request is built and tested by the *Build* workflow.
+- **Version:** builds on your machine use `<revision>` in `pom.xml`; keep it at the version of the
+  next release.
 
 **Dark title bar:** FlatLaf uses a small native library for the dark Windows title bar. The
 jar's manifest enables native access, so this works automatically when the jar is
@@ -108,28 +111,29 @@ native part instead of triggering Java's "restricted method" warning.
 
 ## Using the classes in other projects
 
-The engine is a set of small, self-contained classes in `io.github.marhotiewer`:
+The engine is a set of small classes in `io.github.marhotiewer`, independent of the GUI:
 
-| Class                 | Does                                                              | Depends on                        |
-|-----------------------|-------------------------------------------------------------------|-----------------------------------|
-| `BeatmapHasher`       | SongCore-compatible level hash of a map folder                    | nothing                           |
-| `SongLibrary`         | which hashes are installed in a songs folder, plus duplicates     | `BeatmapHasher`, `HashCache`      |
-| `HashCache`           | remembers folder hashes until a file in the folder changes        | Jackson                           |
-| `SongDownloader`      | download + extract one map by hash from BeatSaver, with progress  | nothing                           |
-| `SongBatchDownloader` | download many hashes in parallel, one result per song             | `SongDownloader`, `TransferMonitor` |
-| `TransferMonitor`     | live byte counts of running downloads, for speed displays         | nothing                           |
-| `RankedSongScraper`   | ranked maps from ScoreSaber and BeatLeader, with stars per difficulty | Jackson, `RankedSong`         |
-| `RankedSong`, `RankedDifficulty`, `Platform` | the ranked map model                        | nothing                           |
-| `SongFilter`          | filter ranked maps by text, platform and star range               | `RankedSong`                      |
-| `PlayerApi`           | find players by name, read a profile and every ranked score (no login) | Jackson                           |
-| `ScoreBook`           | match scores to ranked maps: per-map stats and "your scores" filters | `RankedSong`, `PlayerScore`    |
-| `ScoreCache`          | save and load players' scores as JSON                             | Jackson                           |
-| `RankedListCache`     | save and load a ranked list as JSON                               | Jackson, `RankedSong`             |
-| `PlaylistWriter`      | write a `.bplist` playlist with a generated cover                 | Jackson, `RankedSong`             |
-| `CsvExporter`         | write ranked maps as CSV                                          | `RankedSong`                      |
-| `BeatSaberLocator`    | find Beat Saber installs and their Playlists folder               | nothing                           |
-| `MapInfo`             | cover, BPM and difficulties from a map's `Info.dat`               | Jackson                           |
-| `FolderOpener`        | open a folder in Explorer / Finder / file manager                 | nothing                           |
+| Class                                        | Does                                                                  | Depends on                              |
+|----------------------------------------------|-----------------------------------------------------------------------|-----------------------------------------|
+| `BeatmapHasher`                              | SongCore-compatible level hash of a map folder                        | nothing                                 |
+| `SongLibrary`                                | which hashes are installed in a songs folder, plus duplicates         | `BeatmapHasher`, `HashCache`            |
+| `HashCache`                                  | remembers folder hashes until a file in the folder changes            | Jackson                                 |
+| `SongDownloader`                             | download and extract one map by hash from BeatSaver, with progress    | nothing                                 |
+| `SongBatchDownloader`                        | download many maps in parallel, one result per map                    | `SongDownloader`, `TransferMonitor`     |
+| `TransferMonitor`                            | live byte counts of running downloads, for speed displays             | nothing                                 |
+| `RankedSongScraper`                          | ranked maps from ScoreSaber and BeatLeader, with stars per difficulty | Jackson, the ranked map model           |
+| `RankedSong`, `RankedDifficulty`, `Platform` | the ranked map model                                                  | nothing                                 |
+| `SongFilter`                                 | filter ranked maps by text, platform and star range                   | the ranked map model                    |
+| `PlayerApi`                                  | find players by name, read a profile and every ranked score           | Jackson, `PlayerProfile`, `PlayerScore` |
+| `PlayerProfile`, `PlayerScore`               | a player and one of their scores                                      | `Platform`                              |
+| `ScoreBook`                                  | match scores to ranked maps: per-map stats and filters                | the ranked map model, `PlayerScore`     |
+| `ScoreCache`                                 | save and load players' scores as JSON                                 | Jackson, `HashCache`                    |
+| `RankedListCache`                            | save and load a ranked list as JSON                                   | Jackson, `HashCache`                    |
+| `PlaylistWriter`                             | write a `.bplist` playlist with a generated cover                     | Jackson, `HashCache`                    |
+| `CsvExporter`                                | write ranked maps as CSV                                              | `HashCache`                             |
+| `BeatSaberLocator`                           | find Beat Saber installs and their Playlists folder                   | nothing                                 |
+| `MapInfo`                                    | cover, BPM and difficulties from a map's `Info.dat`                   | Jackson                                 |
+| `FolderOpener`                               | open a folder in Explorer, Finder or the file manager                 | nothing                                 |
 
 The app is built on top of them: `Main` starts the Swing app in `io.github.marhotiewer.gui`
 (FlatLaf with the Inter font).
@@ -138,7 +142,7 @@ All long-running methods follow the same rules, which makes them easy to put beh
 
 - they take an optional progress listener (`null` for none) that reports `done / total` counts;
 - callbacks run on the calling thread, so run the work on a background thread and hop to the
-  UI thread inside the callback (`SwingUtilities.invokeLater`, `Platform.runLater`, ...);
+  UI thread inside the callback (in Swing: `SwingUtilities.invokeLater`);
   the exceptions are byte progress (`SongDownloader.ByteProgress`) and `TransferMonitor`,
   which are updated from download threads and meant to be polled;
 - an exception thrown by a listener never breaks the work;

@@ -1,8 +1,10 @@
 # Builds the self-contained jar and publishes it as a GitHub release.
 #
 # Start it either way:
-#   - on GitHub: Actions > Release > Run workflow, and enter the version (e.g. 1.2.0)
-#   - or push a version tag:   git tag v1.2.0 && git push origin v1.2.0
+#   - on GitHub: Actions > Release > Run workflow, and enter the version (e.g. 2.0.0)
+#   - or push a version tag:   git tag v2.0.0 && git push origin v2.0.0
+#
+# The version is built into the jar, so the app shows the same version as the release.
 name: Release
 
 on:
@@ -11,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to release, e.g. 1.2.0'
+        description: 'Version to release, e.g. 2.0.0'
         required: true
 
 permissions:
@@ -29,12 +31,8 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - name: Build the jar
-        run: mvn -B clean package
-
-      - name: Publish the release
+      - name: Work out the version
         env:
-          GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
@@ -43,11 +41,25 @@ jobs:
             TAG="v${INPUT_VERSION#v}"
           fi
           VERSION="${TAG#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version must look like 2.0.0, got: $VERSION"
+            exit 1
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build and test the jar
+        run: mvn -B clean package "-Drevision=$VERSION"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           JAR="RankedScraper-$VERSION.jar"
           cp target/RankedScraper.jar "$JAR"
 
           {
-            echo "Downloads every ranked ScoreSaber and BeatLeader map you don't have yet."
+            echo "Downloads every ranked ScoreSaber and BeatLeader map you don't have yet, and shows your scores."
             echo
             echo "**How to use:** download \`$JAR\` below and double-click it."
             echo "Needs Java 21 or newer ([get Java](https://adoptium.net/temurin/releases/?version=21))."

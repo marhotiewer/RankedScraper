@@ -8,10 +8,10 @@ import io.github.marhotiewer.PlayerApi;
 import io.github.marhotiewer.PlayerProfile;
 import io.github.marhotiewer.PlayerScore;
 import io.github.marhotiewer.PlaylistWriter;
-import io.github.marhotiewer.ScoreCache;
 import io.github.marhotiewer.RankedListCache;
 import io.github.marhotiewer.RankedSong;
 import io.github.marhotiewer.RankedSongScraper;
+import io.github.marhotiewer.ScoreCache;
 import io.github.marhotiewer.SongBatchDownloader;
 import io.github.marhotiewer.SongBatchDownloader.SongResult;
 import io.github.marhotiewer.SongLibrary;
@@ -27,16 +27,17 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.EnumSet;
-import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Runs the long work on one background thread, one job at a time: syncing the ranked lists,
- * scanning the songs folder and downloading. Public methods are called on the Swing thread;
- * all results flow back into {@link AppState} on the Swing thread.
+ * scanning the songs folder, downloading and reading the linked players' scores. Its methods are
+ * called on the Swing thread; all results flow back into {@link AppState} on the Swing thread.
  */
 final class Controller {
 
@@ -62,6 +63,7 @@ final class Controller {
     private final HashCache hashCache = HashCache.load(AppPaths.hashCacheFile());
 
     private Thread worker; // only touched on the Swing thread
+    private boolean cancelling; // Swing thread only: keeps "Cancelling…" from being overwritten by progress
     /** The linked players' saved scores per platform; Swing thread only. */
     private final Map<Platform, ScoreCache.Entry> scoreEntries = new EnumMap<>(Platform.class);
 
@@ -83,7 +85,7 @@ final class Controller {
             // e.g. an external drive that is not plugged in: don't scan (everything would look missing)
             log.warn("Your songs folder was not found: " + dir);
             notifier.notify(Toast.Kind.WARNING, "Songs folder not found",
-                    dir + " is not available. Connect the drive or choose the folder again.");
+                    "Connect the drive or choose the folder again. Missing: " + dir);
         } else {
             List<Path> found = BeatSaberLocator.findSongFolders();
             if (!found.isEmpty()) {
@@ -121,9 +123,10 @@ final class Controller {
     }
 
     void cancel() {
-        if (worker != null) {
+        if (worker != null && !cancelling) {
+            progress("Cancelling…", "", 0, 0);
+            cancelling = true;
             worker.interrupt();
-            Job.update(state, "Cancelling…", "", 0, 0);
         }
     }
 
@@ -151,8 +154,10 @@ final class Controller {
     /** Sync (if the list is stale or missing), scan, then download everything missing. */
     void updateEverything() {
         run("Updating", () -> {
-            boolean stale = state.fetchedAt() == null || state.fetchedAt().plus(STALE_AFTER).isBefore(Instant.now());
-            if (stale || !state.hasSongs()) syncNow();
+            Instant fetched = onUi(state::fetchedAt);
+            boolean stale = fetched == null || fetched.plus(STALE_AFTER).isBefore(Instant.now());
+            if (stale) syncNow(); // also when nothing was ever synced
+
             else scanNow();
             List<RankedSong> missing = onUi(() -> state.missing(settings.downloadFilter()));
             if (missing.isEmpty()) {
@@ -243,7 +248,8 @@ final class Controller {
 
     private void run(String title, Work work) {
         if (worker != null) return;
-        Job.update(state, title, "", 0, 0);
+        cancelling = false;
+        progress(title, "", 0, 0);
         worker = new Thread(() -> {
             try {
                 work.run();
@@ -261,10 +267,11 @@ final class Controller {
             } finally {
                 ui(() -> {
                     worker = null;
+                    cancelling = false;
                     state.setJob(null);
                 });
             }
-        }, "ranked-scraper-" + title.toLowerCase());
+        }, "ranked-scraper-" + title.toLowerCase(Locale.ROOT).replace(' ', '-'));
         worker.setDaemon(true);
         worker.start();
     }
@@ -272,16 +279,16 @@ final class Controller {
     // ---------------------------------------------------------------- the work (background thread)
 
     private void syncNow() throws IOException, InterruptedException {
-        Job.post(state, "Syncing ranked lists", "Contacting ScoreSaber and BeatLeader", 0, 0);
+        post("Syncing ranked lists", "Contacting ScoreSaber and BeatLeader", 0, 0);
         List<RankedSong> songs = new RankedSongScraper().scrape(new RankedSongScraper.ProgressListener() {
             @Override
             public void onProgress(int done, int total) {
-                Job.post(state, "Syncing ranked lists", "Page " + done + " of " + total, done, total);
+                post("Syncing ranked lists", "Page " + done + " of " + total, done, total);
             }
 
             @Override
             public void onRateLimited(Platform platform, int secondsLeft) {
-                Job.post(state, "Syncing ranked lists",
+                post("Syncing ranked lists",
                         platform.displayName() + " asked to slow down · continuing in " + secondsLeft + " s", -1, -1);
             }
         });
@@ -327,11 +334,11 @@ final class Controller {
                 String id = onUi(() -> settings.playerId(p));
                 if (id == null) continue;
                 String title = "Reading your " + p.displayName() + " scores";
-                Job.post(state, title, "Profile", 0, 0);
+                post(title, "Profile", 0, 0);
                 try {
                     PlayerProfile profile = api.profile(p, id);
                     List<PlayerScore> scores = api.rankedScores(p, id, (read, total) ->
-                            Job.post(state, title, Format.count(read) + (total > read ? " of about " + Format.count(total) : "") + " scores",
+                            post(title, Format.count(read) + (total > read ? " of about " + Format.count(total) : "") + " scores",
                                     read, Math.max(read, total)));
                     ScoreCache.Entry entry = new ScoreCache.Entry(profile, Instant.now(), List.copyOf(scores));
                     ui(() -> {
@@ -364,9 +371,9 @@ final class Controller {
         if (!Files.isDirectory(dir)) {
             ui(() -> log.warn("The songs folder does not exist (yet): " + dir));
         }
-        Job.post(state, "Scanning your songs", dir.toString(), 0, 0);
+        post("Scanning your songs", dir.toString(), 0, 0);
         SongLibrary library = SongLibrary.scan(dir, (folder, done, total) ->
-                Job.post(state, "Scanning your songs", Format.count(done) + " of " + Format.count(total) + " folders", done, total),
+                post("Scanning your songs", Format.count(done) + " of " + Format.count(total) + " folders", done, total),
                 hashCache);
         try {
             hashCache.save();
@@ -402,7 +409,7 @@ final class Controller {
             state.beginBatch(List.copyOf(byHash.values()), monitor);
             log.info("Downloading " + Format.plural(total, "map", "maps") + ", " + parallel + " at a time");
         });
-        Job.post(state, "Downloading", "0 of " + Format.count(total), 0, total);
+        post("Downloading", "0 of " + Format.count(total), 0, total);
 
         SongBatchDownloader.Summary summary;
         try {
@@ -415,7 +422,7 @@ final class Controller {
                 @Override
                 public void onSongFinished(SongResult r, int completed, int count) {
                     RankedSong song = byHash.get(r.hash());
-                    Job.post(state, "Downloading", Format.count(completed) + " of " + Format.count(count), completed, count);
+                    post("Downloading", Format.count(completed) + " of " + Format.count(count), completed, count);
                     ui(() -> {
                         switch (r.status()) {
                             case DOWNLOADED -> {
@@ -502,19 +509,23 @@ final class Controller {
         return value;
     }
 
-    /** Job progress updates; a detail-only update (done = -1) keeps the current numbers. */
-    private static final class Job {
-        static void post(AppState state, String title, String detail, int done, int total) {
-            ui(() -> update(state, title, detail, done, total));
-        }
+    /** Posts a progress update from the background thread. */
+    private void post(String title, String detail, int done, int total) {
+        ui(() -> progress(title, detail, done, total));
+    }
 
-        static void update(AppState state, String title, String detail, int done, int total) {
-            AppState.Job current = state.job();
-            if (done < 0 && current != null) {
-                state.setJob(new AppState.Job(title, detail, current.done(), current.total()));
-            } else {
-                state.setJob(new AppState.Job(title, detail, Math.max(0, done), Math.max(0, total)));
-            }
+    /**
+     * Shows the running job's progress (Swing thread). A detail-only update (done = -1) keeps the
+     * current numbers. Progress still arriving after Cancel is ignored, so "Cancelling…" stays
+     * until the job has stopped.
+     */
+    private void progress(String title, String detail, int done, int total) {
+        if (cancelling) return;
+        AppState.Job current = state.job();
+        if (done < 0 && current != null) {
+            state.setJob(new AppState.Job(title, detail, current.done(), current.total()));
+        } else {
+            state.setJob(new AppState.Job(title, detail, Math.max(0, done), Math.max(0, total)));
         }
     }
 }

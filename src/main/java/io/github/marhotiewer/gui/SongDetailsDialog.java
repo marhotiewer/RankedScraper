@@ -92,12 +92,7 @@ final class SongDetailsDialog extends JDialog {
             tags.add(javax.swing.Box.createHorizontalStrut(px(6)));
         }
         AppState.Status status = ctx.state().status(song);
-        tags.add(new Widgets.Pill(status.label, switch (status) {
-            case INSTALLED -> Theme.SUCCESS;
-            case FAILED -> Theme.DANGER;
-            case NOT_FOUND -> Theme.WARNING;
-            default -> Theme.accent();
-        }, 0));
+        tags.add(new Widgets.Pill(status.label, Theme.status(status), 0));
 
         JPanel facts = Widgets.transparent(new GridBagLayout());
         Path folder = ctx.state().folderOf(song);

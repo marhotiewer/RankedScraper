@@ -91,7 +91,7 @@ final class BrowsePage extends Page {
             Graphics2D g2 = Theme.smooth((Graphics2D) g.create());
             g2.setFont(Theme.font(Font.PLAIN, 1));
             g2.setColor(Theme.dim());
-            String text = ctx.state().hasSongs() ? "No maps match these filters" : "Sync the ranked lists to fill this list";
+            String text = ctx.state().hasSongs() ? "No maps match these filters" : "No ranked list yet: press Sync to fill this list";
             Theme.drawCentered(g2, text, 0, 0, getWidth(), Math.max(getHeight(), getParent().getHeight()));
             g2.dispose();
         }
@@ -104,6 +104,16 @@ final class BrowsePage extends Page {
     private final JSpinner maxStars = new JSpinner(new SpinnerNumberModel(Settings.NO_MAX_STARS, 0.0, Settings.NO_MAX_STARS, 0.5));
     private Widgets.Segmented statusSegments;
     private StatusFilter statusFilter = StatusFilter.ALL;
+
+    // your scores (the second filter row and two columns, shown while an account is linked)
+    private ScoreBook.PlayFilter playFilter = ScoreBook.PlayFilter.ANY;
+    private double accLimit = 1; // 1 = no limit
+    private final JPanel scoresBar = Widgets.transparent(new BorderLayout(px(Theme.SECTION), 0));
+    private Widgets.Segmented playSegments;
+    private final JSpinner accSpinner = new JSpinner(new SpinnerNumberModel(100.0, 0.0, 100.0, 1.0));
+    private final JLabel scoresSummary = Widgets.dim("");
+    private TableColumn accColumn;
+    private TableColumn ppColumn;
 
     private final JLabel countLabel = Widgets.dim("");
     private final JButton downloadSelected;
@@ -163,7 +173,7 @@ final class BrowsePage extends Page {
                     applyFilter();
                 }
                 case STATUS -> {
-                    repaintRows.restart();
+                    if (!repaintRows.isRunning()) repaintRows.start(); // throttled: at most every 200 ms
                     updateButtons();
                 }
                 case JOB -> updateButtons();
@@ -226,15 +236,6 @@ final class BrowsePage extends Page {
     }
 
     // ---------------------------------------------------------------- your scores
-
-    private ScoreBook.PlayFilter playFilter = ScoreBook.PlayFilter.ANY;
-    private double accLimit = 1; // 1 = no limit
-    private final JPanel scoresBar = Widgets.transparent(new BorderLayout(px(Theme.SECTION), 0));
-    private Widgets.Segmented playSegments;
-    private final JSpinner accSpinner = new JSpinner(new SpinnerNumberModel(100.0, 0.0, 100.0, 1.0));
-    private final JLabel scoresSummary = Widgets.dim("");
-    private TableColumn accColumn;
-    private TableColumn ppColumn;
 
     /** The second filter row, about your own scores; shown while an account is linked. */
     private JPanel scoresBar() {
@@ -355,7 +356,7 @@ final class BrowsePage extends Page {
         sel.setValueIsAdjusting(false);
 
         int total = ctx.state().songs().size();
-        countLabel.setText(total == 0 ? "No ranked list yet: sync to fill this page"
+        countLabel.setText(total == 0 ? "No ranked list yet"
                 : rows.size() == total ? "Showing all " + Format.plural(total, "map", "maps")
                 : "Showing " + Format.count(rows.size()) + " of " + Format.plural(total, "map", "maps"));
         updateButtons();
@@ -386,8 +387,10 @@ final class BrowsePage extends Page {
         });
 
         int[] widths = {64, 300, 150, 70, 70, 150, 56, 64, 124, 130, 112, 74};
-        // never narrower than their content: with more columns the Song and Mapper columns give way instead
-        int[] minimum = {64, 140, 80, 64, 64, 136, 44, 56, 100, 104, 100, 66};
+        // never narrower than their content or header (the widest date, all five difficulty chips, an accuracy
+        // with its FC tag), while all of them together still fit the default 1280-pixel window with
+        // the score columns shown; the Song and Mapper columns give way first
+        int[] minimum = {64, 116, 64, 60, 60, 128, 40, 62, 104, 96, 96, 66};
         for (int i = 0; i < widths.length; i++) {
             TableColumn col = table.getColumnModel().getColumn(i);
             col.setPreferredWidth(px(widths[i]));
@@ -397,6 +400,17 @@ final class BrowsePage extends Page {
                 col.setMaxWidth(px(widths[i]));
             }
         }
+        // the Ranked column fits the widest date in this locale's format and the actual font
+        java.awt.FontMetrics dateMetrics = table.getFontMetrics(table.getFont());
+        int widestDate = 0;
+        for (int month = 1; month <= 12; month++) {
+            long t = java.time.LocalDate.of(2026, month, 28).atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond();
+            widestDate = Math.max(widestDate, dateMetrics.stringWidth(Format.date(t)));
+        }
+        TableColumn ranked = table.getColumnModel().getColumn(RANKED);
+        ranked.setMinWidth(Math.max(ranked.getMinWidth(), widestDate + px(16)));
+        ranked.setPreferredWidth(Math.max(ranked.getPreferredWidth(), ranked.getMinWidth()));
+
         // headers left aligned like the cells (asks the LaF's renderer each time, so theme switches keep working)
         TableCellRenderer leading = (t, v, sel, focus, row, col) -> {
             Component c = t.getTableHeader().getDefaultRenderer().getTableCellRendererComponent(t, v, sel, focus, row, col);
@@ -506,7 +520,7 @@ final class BrowsePage extends Page {
             d.setEnabled(!ctx.state().busy() && ctx.state().songsDir() != null);
             menu.add(d);
         }
-        menu.add(item(sel.size() == 1 ? "Add to playlist file…" : "Save " + sel.size() + " as playlist…", Icons.Kind.PLAYLIST,
+        menu.add(item(sel.size() == 1 ? "Save as playlist…" : "Save " + sel.size() + " as playlist…", Icons.Kind.PLAYLIST,
                 () -> exportPlaylist(sel, sel.size() == 1 ? first.displayName() : "Selection")));
         menu.addSeparator();
         if (sel.size() == 1) {
@@ -841,13 +855,7 @@ final class BrowsePage extends Page {
         @Override
         void paintCell(Graphics2D g) {
             AppState.Status st = (AppState.Status) value;
-            Color c = switch (st) {
-                case INSTALLED -> Theme.SUCCESS;
-                case MISSING -> Theme.dim();
-                case QUEUED, DOWNLOADING -> Theme.accent();
-                case FAILED -> Theme.DANGER;
-                case NOT_FOUND -> Theme.WARNING;
-            };
+            Color c = Theme.status(st);
             Font f = Theme.font(Font.BOLD, -2);
             int w = Widgets.Pill.width(st.label, getFontMetrics(f));
             int h = px(22);

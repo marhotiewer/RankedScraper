@@ -30,6 +30,9 @@ final class JsonHttp {
     static final Duration REQUEST_DEADLINE = Duration.ofSeconds(30); // whole request, body included
     static final Duration MAX_RATE_LIMIT_WAIT = Duration.ofSeconds(90);
 
+    /** How RankedScraper introduces itself to ScoreSaber, BeatLeader and BeatSaver. */
+    static final String USER_AGENT = "RankedScraper/2.0";
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private JsonHttp() {
@@ -53,7 +56,7 @@ final class JsonHttp {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(REQUEST_DEADLINE) // only covers the response headers; see send()
                 .header("Accept", "application/json")
-                .header("User-Agent", "RankedScraper/2.0")
+                .header("User-Agent", USER_AGENT)
                 .GET()
                 .build();
 

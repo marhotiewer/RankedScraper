@@ -143,20 +143,43 @@ final class Toast extends JComponent {
         };
     }
 
+    private static final int MAX_LINES = 4;
+
+    /**
+     * Word-wraps the text to the width, at most {@value #MAX_LINES} lines. A word too long for one
+     * line (such as a folder path) is broken where it has to be; text that does not fit ends in "…".
+     */
     private List<String> wrap(String text, FontMetrics fm, int width) {
+        List<String> words = new ArrayList<>();
+        for (String word : text.split(" ")) {
+            while (fm.stringWidth(word) > width && word.length() > 1) {
+                int end = word.length() - 1;
+                while (end > 1 && fm.stringWidth(word.substring(0, end)) > width) end--;
+                words.add(word.substring(0, end));
+                word = word.substring(end);
+            }
+            words.add(word);
+        }
         List<String> lines = new ArrayList<>();
         StringBuilder line = new StringBuilder();
-        for (String word : text.split(" ")) {
+        int used = 0;
+        for (String word : words) {
             String candidate = line.isEmpty() ? word : line + " " + word;
             if (fm.stringWidth(candidate) > width && !line.isEmpty()) {
                 lines.add(line.toString());
+                if (lines.size() == MAX_LINES) break;
                 line = new StringBuilder(word);
             } else {
                 line = new StringBuilder(candidate);
             }
-            if (lines.size() == 3) break;
+            used++;
         }
-        if (!line.isEmpty() && lines.size() < 3) lines.add(line.toString());
+        if (lines.size() < MAX_LINES && !line.isEmpty()) lines.add(line.toString());
+        if (used < words.size() && !lines.isEmpty()) { // more text than fits: say so
+            String last = lines.removeLast();
+            String trimmed = last.replaceAll("[\\s.,:;]+$", ""); // no "available.…"
+            lines.add(Theme.ellipsize(trimmed + "…", fm, width));
+        }
         return lines;
     }
 

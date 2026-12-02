@@ -146,9 +146,10 @@ final class DownloadsPage extends Page {
         if (batch == null) {
             poll.stop();
             nowCards.show(nowBody, "idle");
-            int missing = ctx.state().hasSongs() && ctx.state().libraryScanned()
-                    ? ctx.state().missing(ctx.settings().downloadFilter()).size() : 0;
-            idleDownload.setText(missing == 0 ? "Nothing missing" : "Download " + Format.count(missing) + " missing");
+            boolean known = ctx.state().hasSongs() && ctx.state().libraryScanned(); // else nothing to compare yet
+            int missing = known ? ctx.state().missing(ctx.settings().downloadFilter()).size() : 0;
+            idleDownload.setText(!known ? "Download missing" : missing == 0 ? "Nothing missing"
+                    : "Download " + Format.count(missing) + " missing");
             idleDownload.setEnabled(missing > 0 && !ctx.state().busy());
             Widgets.restylePrimary(idleDownload);
             int failed = ctx.state().failed().size();

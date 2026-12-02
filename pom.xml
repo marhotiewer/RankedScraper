@@ -6,10 +6,12 @@
 
     <groupId>io.github.marhotiewer</groupId>
     <artifactId>RankedScraper</artifactId>
-    <version>2.0.0</version>
+    <!-- set it here for builds on your machine; the Release workflow passes its own with -Drevision=... -->
+    <version>${revision}</version>
     <name>RankedScraper</name>
 
     <properties>
+        <revision>2.0.0</revision>
         <!-- the code only needs Java 21, so friends on any Java 21+ can run the jar -->
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -91,10 +93,9 @@
                                         <exclude>META-INF/versions/*/module-info.class</exclude>
                                     </excludes>
                                 </filter>
-                                <!-- Every dependency ships the same Apache 2.0 LICENSE: keep FlatLaf's copy only.
+                                <!-- Every dependency ships the same Apache 2.0 LICENSE: keep FlatLaf's copy only (the Inter
+                                     font's own license, com/formdev/flatlaf/fonts/inter/LICENSE.txt, is kept as well).
                                      jackson-core's NOTICE contains everything the other Jackson NOTICEs say: keep only that one. -->
-                                <!-- the Inter font jar ships the same Apache LICENSE as FlatLaf (its own font license,
-                                     com/formdev/flatlaf/fonts/inter/LICENSE.txt, is kept) -->
                                 <filter>
                                     <artifact>com.formdev:flatlaf-fonts-inter</artifact>
                                     <excludes>

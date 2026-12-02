@@ -53,6 +53,12 @@ final class SettingsPage extends Page {
     private final JLabel coverUsage = Widgets.small(" ");
     private final JButton browseSongs;
     private final JButton detect;
+    private JButton rescan;
+
+    // accounts
+    private final java.util.List<AccountRow> accountRows = new java.util.ArrayList<>();
+    private JButton refreshScores;
+    private final JLabel accountsHint = Widgets.small(" ");
 
     SettingsPage(Ctx ctx) {
         super(ctx);
@@ -82,12 +88,18 @@ final class SettingsPage extends Page {
         add(Widgets.scroll(column), BorderLayout.CENTER);
 
         ctx.state().addListener(change -> {
-            if (change == AppState.Change.LIBRARY) refreshFolders();
-            if (change == AppState.Change.SCORES || change == AppState.Change.JOB) refreshAccounts();
-            if (change == AppState.Change.JOB) {
-                boolean idle = !ctx.state().busy();
-                browseSongs.setEnabled(idle);
-                detect.setEnabled(idle);
+            switch (change) {
+                case LIBRARY -> refreshFolders();
+                case SONGS, STATUS -> updateDownloadSummary(); // the matching and missing counts change
+                case SCORES -> refreshAccounts();
+                case JOB -> {
+                    refreshAccounts();
+                    boolean idle = !ctx.state().busy();
+                    browseSongs.setEnabled(idle);
+                    detect.setEnabled(idle);
+                    rescan.setEnabled(idle && ctx.state().songsDir() != null);
+                }
+                default -> { }
             }
         });
         refreshFolders();
@@ -173,10 +185,6 @@ final class SettingsPage extends Page {
             remove.setEnabled(idle && id != null);
         }
     }
-
-    private final java.util.List<AccountRow> accountRows = new java.util.ArrayList<>();
-    private JButton refreshScores;
-    private final JLabel accountsHint = Widgets.small(" ");
 
     private JComponent accountsCard() {
         Form f = new Form();
@@ -266,7 +274,7 @@ final class SettingsPage extends Page {
     private JComponent syncCard(Settings s) {
         JCheckBox autoSync = flush(new JCheckBox("Sync the ranked lists at startup when they are more than 12 hours old", s.autoSync()));
         autoSync.addActionListener(e -> s.setAutoSync(autoSync.isSelected()));
-        JCheckBox autoPlaylist = flush(new JCheckBox("Keep an \"All ranked\" playlist up to date in the Playlists folder", s.autoPlaylist()));
+        JCheckBox autoPlaylist = flush(new JCheckBox("Keep an \u201cAll ranked\u201d playlist up to date in the Playlists folder", s.autoPlaylist()));
         autoPlaylist.addActionListener(e -> {
             s.setAutoPlaylist(autoPlaylist.isSelected());
             if (autoPlaylist.isSelected() && ctx.controller().playlistsDir() == null) {
@@ -275,7 +283,7 @@ final class SettingsPage extends Page {
             }
         });
         JPanel body = Widgets.column(GAP, autoSync, autoPlaylist,
-                Widgets.small("The playlist is written as \"" + Controller.PLAYLIST_FILE + "\" after every sync and download."));
+                Widgets.small("The playlist is written as \u201c" + Controller.PLAYLIST_FILE + "\u201d after every sync and download."));
         return Widgets.card("Sync", null, body);
     }
 
@@ -322,15 +330,15 @@ final class SettingsPage extends Page {
                 ctx.frame().toast(Toast.Kind.ERROR, "Could not clear the cover cache", e.getMessage());
             }
         });
-        JButton clearHashes = Widgets.button("Rescan from scratch", null, () -> {
-            if (ctx.state().busy()) return;
+        rescan = Widgets.button("Rescan from scratch", null, () -> {
             ctx.controller().forgetHashes();
             ctx.controller().scan();
         });
+        rescan.setToolTipText("Hash every song folder again instead of trusting the hash cache");
 
         Form f = new Form();
-        f.row("Data folder", Widgets.row(GAP, path, open), "The saved ranked list, the hash cache and cover thumbnails.");
-        f.row("", Widgets.row(GAP, clearCovers, clearHashes, coverUsage), null);
+        f.row("Data folder", Widgets.row(GAP, path, open), "The saved ranked list and scores, the hash cache and cover thumbnails.");
+        f.row("", Widgets.row(GAP, clearCovers, rescan, coverUsage), null);
         return Widgets.card("App data", null, f.panel);
     }
 

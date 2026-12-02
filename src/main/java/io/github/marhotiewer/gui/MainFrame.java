@@ -1,8 +1,8 @@
 package io.github.marhotiewer.gui;
 
+import com.formdev.flatlaf.util.SystemFileChooser;
 import io.github.marhotiewer.AppPaths;
 import io.github.marhotiewer.RankedSong;
-import com.formdev.flatlaf.util.SystemFileChooser;
 
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -118,9 +118,6 @@ final class MainFrame extends JFrame {
             refreshStatus();
             if (change == AppState.Change.JOB) updateTaskbar();
         });
-        log.onEntry(e -> {
-            if (e.level() == ActivityLog.Level.ERROR) navItems.get(3).repaint();
-        });
 
         setMinimumSize(new Dimension(px(1000), px(640)));
         restoreBounds();
@@ -132,7 +129,7 @@ final class MainFrame extends JFrame {
     /** Loads the saved data and starts the first scan. Call once the window is visible. */
     void start() {
         controller.start();
-        if (state.songsDir() == null) {
+        if (settings.songsDir() == null && state.songsDir() == null) { // a first start: not when the folder is just missing
             toast(Toast.Kind.INFO, "Welcome!", "Choose your Beat Saber songs folder to get started.");
         }
     }
@@ -195,6 +192,11 @@ final class MainFrame extends JFrame {
 
     void showDetails(RankedSong song) {
         new SongDetailsDialog(ctx, song).setVisible(true);
+    }
+
+    /** An unexpected error somewhere in the app: shown in the Activity log instead of only on a console. */
+    void reportUnexpected(Throwable e) {
+        log.error("Unexpected error: " + Controller.describe(e));
     }
 
     void toast(Toast.Kind kind, String title, String message) {
@@ -320,13 +322,22 @@ final class MainFrame extends JFrame {
     private void restoreBounds() {
         Rectangle saved = settings.windowBounds();
         Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-        if (saved != null && screen.intersects(saved)) {
-            setBounds(saved.intersection(screen).width < px(400) ? screen : saved);
+        if (saved != null && mostlyOnScreen(saved)) {
+            setBounds(saved);
         } else {
             setSize(Math.min(px(1280), screen.width), Math.min(px(820), screen.height));
             setLocationRelativeTo(null);
         }
         if (settings.maximized()) setExtendedState(getExtendedState() | Frame.MAXIMIZED_BOTH);
+    }
+
+    /** True if a good part of the window (at least 400 × 200) is on one of the screens. */
+    private static boolean mostlyOnScreen(Rectangle r) {
+        for (java.awt.GraphicsDevice d : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
+            Rectangle visible = r.intersection(d.getDefaultConfiguration().getBounds());
+            if (visible.width >= px(400) && visible.height >= px(200)) return true;
+        }
+        return false;
     }
 
     private void saveBounds() {
@@ -503,6 +514,7 @@ final class MainFrame extends JFrame {
         private int hover = -1; // 0 light, 1 dark
 
         ThemeSwitch() {
+            setToolTipText(""); // registers for tooltips; the text comes from getToolTipText()
             setPreferredSize(new Dimension(px(200), px(38)));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             MouseAdapter mouse = new MouseAdapter() {
@@ -585,6 +597,7 @@ final class MainFrame extends JFrame {
         private boolean hover;
 
         FolderChip() {
+            setToolTipText(""); // registers for tooltips; the text comes from getToolTipText()
             setPreferredSize(new Dimension(px(200), px(56)));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             addMouseListener(new MouseAdapter() {
@@ -633,7 +646,8 @@ final class MainFrame extends JFrame {
             int top = (getHeight() - fm.getHeight() - fm2.getHeight()) / 2;
             String name = dir == null ? "No songs folder" : dir.getFileName() == null ? dir.toString() : dir.getFileName().toString();
             String sub = dir == null ? "Click to choose"
-                    : !state.libraryScanned() ? "Scanning…" : Format.plural(state.librarySize(), "song", "songs");
+                    : state.libraryScanned() ? Format.plural(state.librarySize(), "song", "songs")
+                    : state.busy() ? "Scanning…" : "Not scanned";
             g2.setFont(Theme.font(Font.BOLD, -1));
             g2.setColor(Theme.text());
             g2.drawString(Theme.ellipsize(name, fm, w), x, top + fm.getAscent());

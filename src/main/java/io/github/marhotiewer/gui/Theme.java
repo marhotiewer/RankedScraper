@@ -111,6 +111,17 @@ final class Theme {
         return p == Platform.SCORESABER ? SCORESABER : BEATLEADER;
     }
 
+    /** One color per download status, the same everywhere it is shown. */
+    static Color status(AppState.Status status) {
+        return switch (status) {
+            case INSTALLED -> SUCCESS;
+            case MISSING -> dim();
+            case QUEUED, DOWNLOADING -> accent();
+            case FAILED -> DANGER;
+            case NOT_FOUND -> WARNING;
+        };
+    }
+
     /** The game's usual difficulty colors. */
     static Color difficulty(String difficulty) {
         return switch (difficulty) {
@@ -133,12 +144,6 @@ final class Theme {
         return new Color((int) Math.round(a.getRed() * u + b.getRed() * t),
                 (int) Math.round(a.getGreen() * u + b.getGreen() * t),
                 (int) Math.round(a.getBlue() * u + b.getBlue() * t));
-    }
-
-    /** Black or white, whichever reads better on the color. */
-    static Color onColor(Color c) {
-        double luminance = (0.299 * c.getRed() + 0.587 * c.getGreen() + 0.114 * c.getBlue()) / 255;
-        return luminance > 0.62 ? new Color(0x1A1A1A) : Color.WHITE;
     }
 
     /** A pleasant color derived from a string, for cover placeholders. */

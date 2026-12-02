@@ -14,15 +14,17 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Everything the pages show: the ranked list, which songs are installed, download progress and
- * the running job. Lives on the Swing thread: read and change it only there. Every change
+ * Everything the pages show: the ranked list, which songs are installed, download progress, the
+ * linked players' scores and the running job. Lives on the Swing thread: read and change it only there. Every change
  * notifies the listeners with what changed, so pages refresh only what they need.
  */
 final class AppState {
@@ -76,7 +78,6 @@ final class AppState {
     private List<SongLibrary.DuplicateFolder> duplicates = List.of();
 
     private final Map<String, Status> transientStatus = new HashMap<>();
-    private final Map<String, String> errors = new HashMap<>();
     private final List<DownloadRecord> history = new ArrayList<>();
     private Batch batch;
     private int batchDone;
@@ -84,8 +85,10 @@ final class AppState {
     private Job job;
 
     private ScoreBook scores = ScoreBook.EMPTY;
-    private final Map<Platform, PlayerProfile> profiles = new java.util.EnumMap<>(Platform.class);
-    private final Map<Platform, Instant> scoresFetchedAt = new java.util.EnumMap<>(Platform.class);
+    private List<PlayerScore> scoreList = List.of();
+    private Set<Platform> linked = Set.of();
+    private final Map<Platform, PlayerProfile> profiles = new EnumMap<>(Platform.class);
+    private final Map<Platform, Instant> scoresFetchedAt = new EnumMap<>(Platform.class);
 
     void addListener(Listener l) {
         listeners.add(l);
@@ -118,6 +121,8 @@ final class AppState {
         fetchedAt = fetched;
         byHash.clear();
         for (RankedSong s : songs) byHash.put(s.hash(), s);
+        // per-map score summaries depend on the ranked difficulties, which may have changed
+        if (!linked.isEmpty()) scores = new ScoreBook(linked, scoreList);
         fire(Change.SONGS);
     }
 
@@ -134,7 +139,6 @@ final class AppState {
         installed.clear();
         unreadable = List.of();
         duplicates = List.of();
-        errors.clear();
         transientStatus.clear();
         fire(Change.LIBRARY);
     }
@@ -180,10 +184,6 @@ final class AppState {
         return transientStatus.getOrDefault(s.hash(), Status.MISSING);
     }
 
-    String error(RankedSong s) {
-        return errors.get(s.hash());
-    }
-
     int installedCount(Collection<RankedSong> list) {
         int n = 0;
         for (RankedSong s : list) if (installed.containsKey(s.hash())) n++;
@@ -206,10 +206,7 @@ final class AppState {
     void beginBatch(List<RankedSong> list, TransferMonitor monitor) {
         batch = new Batch(list.size(), System.nanoTime(), monitor);
         batchDone = 0;
-        for (RankedSong s : list) {
-            transientStatus.put(s.hash(), Status.QUEUED);
-            errors.remove(s.hash());
-        }
+        for (RankedSong s : list) transientStatus.put(s.hash(), Status.QUEUED);
         fire(Change.STATUS);
         fire(Change.DOWNLOADS);
     }
@@ -228,7 +225,6 @@ final class AppState {
             installed.put(song.hash(), folder);
         } else {
             transientStatus.put(song.hash(), outcome);
-            errors.put(song.hash(), error);
         }
         history.add(new DownloadRecord(song, outcome, error, folder, Instant.now()));
         fire(Change.STATUS);
@@ -267,30 +263,25 @@ final class AppState {
         return new ArrayList<>(result.values());
     }
 
-    /** How many ranked songs have this status. */
-    int count(Status status) {
-        int n = 0;
-        for (RankedSong s : songs) if (status(s) == status) n++;
-        return n;
-    }
-
     // ---------------------------------------------------------------- player scores
 
     /**
      * The linked players' scores. Only platforms in linked count; entries for other platforms
      * (e.g. an account just unlinked) are ignored.
      */
-    void setScores(Map<Platform, ScoreCache.Entry> entries, java.util.Set<Platform> linked) {
+    void setScores(Map<Platform, ScoreCache.Entry> entries, Set<Platform> linkedPlatforms) {
         profiles.clear();
         scoresFetchedAt.clear();
         List<PlayerScore> all = new ArrayList<>();
         for (Map.Entry<Platform, ScoreCache.Entry> e : entries.entrySet()) {
-            if (!linked.contains(e.getKey())) continue;
+            if (!linkedPlatforms.contains(e.getKey())) continue;
             profiles.put(e.getKey(), e.getValue().profile());
             scoresFetchedAt.put(e.getKey(), e.getValue().fetchedAt());
             all.addAll(e.getValue().scores());
         }
-        scores = linked.isEmpty() ? ScoreBook.EMPTY : new ScoreBook(linked, all);
+        linked = Set.copyOf(linkedPlatforms);
+        scoreList = List.copyOf(all);
+        scores = linked.isEmpty() ? ScoreBook.EMPTY : new ScoreBook(linked, scoreList);
         fire(Change.SCORES);
     }
 
