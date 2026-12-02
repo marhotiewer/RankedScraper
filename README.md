@@ -83,6 +83,11 @@ All three steps work in parallel, while staying polite to the services:
 - **Checking your songs:** folders are hashed on all CPU cores (up to 8).
 - **Downloading:** 4 maps download at the same time from the BeatSaver CDN.
 
+It also copes with slow or unreliable connections: every request has a hard
+deadline and is retried if it stalls, and when ScoreSaber or BeatLeader asks to
+slow down, the app pauses that site for as long as it asks (showing a
+countdown) and continues at a lower rate.
+
 ## Using the classes in other projects
 
 These classes are self-contained and can be copied on their own (along with

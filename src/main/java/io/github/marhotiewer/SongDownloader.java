@@ -9,6 +9,7 @@ import java.net.URLDecoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -24,6 +25,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -71,7 +76,15 @@ public class SongDownloader {
     private static final Pattern FILENAME_PLAIN = Pattern.compile(
             "filename\\s*=\\s*([^;\"]+)", Pattern.CASE_INSENSITIVE);
 
-    private final HttpClient client = HttpClient.newBuilder()
+    /** Hard limit for one download, body included (the client's own timeout stops at the headers). */
+    private static final Duration DOWNLOAD_DEADLINE = Duration.ofMinutes(3);
+
+    /**
+     * One client for all instances: HttpClient is thread-safe and meant to be shared, and a
+     * client per instance would leave its connections and threads behind after every batch.
+     */
+    private static final HttpClient CLIENT = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1) // parallel downloads on separate connections
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
@@ -156,7 +169,7 @@ public class SongDownloader {
 
             HttpResponse<byte[]> response = null;
             try {
-                response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                response = send(request);
             } catch (IOException e) {
                 lastError = e; // timeouts, resets, TLS hiccups: all worth retrying
             }
@@ -185,6 +198,23 @@ public class SongDownloader {
             if (attempt < MAX_ATTEMPTS) Thread.sleep(backoffMs);
         }
         throw new IOException("Giving up after " + MAX_ATTEMPTS + " attempts: " + url, lastError);
+    }
+
+    /** Sends with a deadline for the whole download, so a connection that stalls mid-body cannot hang forever. */
+    private static HttpResponse<byte[]> send(HttpRequest request) throws IOException, InterruptedException {
+        CompletableFuture<HttpResponse<byte[]>> future = CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+        try {
+            return future.get(DOWNLOAD_DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            throw new HttpTimeoutException("Download not complete within " + DOWNLOAD_DEADLINE.toMinutes() + " minutes");
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            throw e;
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException io) throw io;
+            throw new IOException(e.getCause());
+        }
     }
 
     private static long parseRetryAfterMs(String value) {

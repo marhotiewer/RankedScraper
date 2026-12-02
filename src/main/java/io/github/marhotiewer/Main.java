@@ -162,8 +162,27 @@ public class Main {
 
     private static List<RankedSong> scrape() throws IOException, InterruptedException {
         System.out.print("Fetching the ScoreSaber and BeatLeader ranked lists…");
-        List<RankedSong> songs = new RankedSongScraper().scrape((done, total) ->
-                System.out.printf("\rRanked lists %s page %d/%d", bar(done, total), done, total));
+        List<RankedSong> songs = new RankedSongScraper().scrape(new RankedSongScraper.ProgressListener() {
+            private int done;
+            private int total = 1;
+
+            @Override
+            public void onProgress(int pagesDone, int totalPages) {
+                done = pagesDone;
+                total = totalPages;
+                print("page " + done + "/" + total);
+            }
+
+            @Override
+            public void onRateLimited(Platform platform, int secondsLeft) {
+                print(platform.getDisplayName() + " asked to slow down, continuing in " + secondsLeft + " s");
+            }
+
+            private void print(String status) {
+                // pad so a shorter line fully overwrites a longer one
+                System.out.printf("\rRanked lists %s %-60s", bar(done, total), status);
+            }
+        });
         System.out.println();
 
         long both = songs.stream().filter(RankedSong::isRankedOnBoth).count();

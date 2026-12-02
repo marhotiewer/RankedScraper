@@ -273,7 +273,18 @@ public final class MainWindow extends JFrame {
 
     private List<RankedSong> scrape() throws IOException, InterruptedException {
         step(1, "Fetching the ScoreSaber and BeatLeader ranked lists");
-        return new RankedSongScraper().scrape((done, total) -> progress(done, total, "page " + done + " / " + total));
+        return new RankedSongScraper().scrape(new RankedSongScraper.ProgressListener() {
+            @Override
+            public void onProgress(int done, int total) {
+                progress(done, total, "page " + done + " / " + total);
+            }
+
+            @Override
+            public void onRateLimited(Platform platform, int secondsLeft) {
+                String text = platform.getDisplayName() + " asked to slow down, continuing in " + secondsLeft + " s";
+                ui(() -> counterLabel.setText(text));
+            }
+        });
     }
 
     private SongBatchDownloader.Summary download(List<RankedSong> missing, Path folder) throws InterruptedException {
