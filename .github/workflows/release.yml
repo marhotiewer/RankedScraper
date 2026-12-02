@@ -1,0 +1,61 @@
+# Builds the self-contained jar and publishes it as a GitHub release.
+#
+# Start it either way:
+#   - on GitHub: Actions > Release > Run workflow, and enter the version (e.g. 1.2.0)
+#   - or push a version tag:   git tag v1.2.0 && git push origin v1.2.0
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, e.g. 1.2.0'
+        required: true
+
+permissions:
+  contents: write # create the release and its tag
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build the jar
+        run: ./mvnw -B clean package
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v${INPUT_VERSION#v}"
+          fi
+          VERSION="${TAG#v}"
+          JAR="RankedScraper-$VERSION.jar"
+          cp target/RankedScraper.jar "$JAR"
+
+          {
+            echo "Downloads every ranked ScoreSaber and BeatLeader map you don't have yet."
+            echo
+            echo "**How to use:** download \`$JAR\` below and double-click it."
+            echo "Needs Java 21 or newer ([get Java](https://adoptium.net/temurin/releases/?version=21))."
+            echo
+            echo "Command line: \`java -jar $JAR --help\`"
+          } > notes.md
+
+          gh release create "$TAG" "$JAR" \
+            --title "RankedScraper $VERSION" \
+            --notes-file notes.md \
+            --target "$GITHUB_SHA"

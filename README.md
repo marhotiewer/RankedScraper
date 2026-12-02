@@ -33,6 +33,11 @@ All three produce `target/RankedScraper.jar`: one self-contained jar with every
 dependency inside. That single file is all you need to send to someone. They
 only need Java 21 or newer installed, and then double-click it.
 
+**Publishing on GitHub:** go to *Actions → Release → Run workflow* and enter a
+version (e.g. `1.2.0`). GitHub builds the jar and publishes it as a release
+named `RankedScraper-1.2.0.jar`, with short instructions for whoever
+downloads it. Pushing a tag such as `v1.2.0` does the same.
+
 The scripts use the Maven Wrapper, so Maven does not need to be installed, only
 a JDK (with `JAVA_HOME` set, or `java` on the `PATH`).
 
