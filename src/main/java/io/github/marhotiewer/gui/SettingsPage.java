@@ -3,7 +3,6 @@ package io.github.marhotiewer.gui;
 import io.github.marhotiewer.AppPaths;
 import io.github.marhotiewer.BeatSaberLocator;
 import io.github.marhotiewer.Platform;
-import io.github.marhotiewer.PlayerApi;
 import io.github.marhotiewer.PlayerProfile;
 import io.github.marhotiewer.SongBatchDownloader;
 import io.github.marhotiewer.SongFilter;
@@ -176,7 +175,6 @@ final class SettingsPage extends Page {
     }
 
     private final java.util.List<AccountRow> accountRows = new java.util.ArrayList<>();
-    private JButton steamButton;
     private JButton refreshScores;
     private final JLabel accountsHint = Widgets.small(" ");
 
@@ -187,9 +185,8 @@ final class SettingsPage extends Page {
             accountRows.add(row);
             f.row(p.displayName(), Widgets.row(GAP, row.field, row.change, row.remove), null);
         }
-        steamButton = Widgets.button("Use my Steam account", null, this::useSteamAccount);
         refreshScores = Widgets.button("Refresh scores", Icons.of(Icons.Kind.SYNC, 16), () -> ctx.controller().refreshScores());
-        f.row("", Widgets.row(GAP, steamButton, refreshScores), null);
+        f.row("", Widgets.row(GAP, refreshScores), null);
         f.hint(accountsHint);
         refreshAccounts();
         return Widgets.card("Accounts", null, f.panel);
@@ -199,7 +196,6 @@ final class SettingsPage extends Page {
         if (accountRows.isEmpty()) return; // still building the page
         accountRows.forEach(AccountRow::refresh);
         boolean idle = !ctx.state().busy();
-        steamButton.setEnabled(idle);
         refreshScores.setEnabled(idle && !ctx.settings().linkedPlatforms().isEmpty());
         java.time.Instant newest = null;
         for (Platform p : Platform.values()) {
@@ -207,64 +203,8 @@ final class SettingsPage extends Page {
             if (t != null && (newest == null || t.isAfter(newest))) newest = t;
         }
         accountsHint.setText(newest == null
-                ? "Link your accounts to see and filter your scores. Scores are public, so no password is needed; your ScoreSaber and BeatLeader IDs can differ."
+                ? "Link your accounts by searching your player name to see and filter your scores. Scores are public, so no password is needed."
                 : "Scores read " + Format.ago(newest) + ". They are read again with every sync.");
-    }
-
-    /** Looks up the Steam accounts used on this PC on both platforms and offers to link them. */
-    private void useSteamAccount() {
-        java.util.List<BeatSaberLocator.SteamAccount> accounts = BeatSaberLocator.steamAccounts();
-        if (accounts.isEmpty()) {
-            ctx.frame().toast(Toast.Kind.INFO, "No Steam account found",
-                    "Steam has no signed-in accounts on this PC. Use Link… to search for your account instead.");
-            return;
-        }
-        BeatSaberLocator.SteamAccount account = accounts.getFirst();
-        if (accounts.size() > 1) {
-            String[] names = accounts.stream().map(a -> (a.name().isEmpty() ? a.id() : a.name()) + "  (" + a.id() + ")").toArray(String[]::new);
-            Object choice = javax.swing.JOptionPane.showInputDialog(ctx.frame(), "Which Steam account is yours?",
-                    "Use my Steam account", javax.swing.JOptionPane.QUESTION_MESSAGE, null, names, names[0]);
-            if (choice == null) return;
-            account = accounts.get(java.util.Arrays.asList(names).indexOf(choice));
-        }
-        String steamId = account.id();
-        steamButton.setEnabled(false);
-        Thread.ofVirtual().start(() -> {
-            java.util.List<PlayerProfile> found = new java.util.ArrayList<>();
-            String problem = null;
-            try (PlayerApi api = new PlayerApi()) {
-                for (Platform p : Platform.values()) {
-                    try {
-                        PlayerProfile profile = api.profile(p, steamId);
-                        // BeatLeader also resolves other ids; only accept the player who really has this Steam id
-                        if (profile.id().equals(steamId)) found.add(profile);
-                    } catch (java.io.FileNotFoundException e) {
-                        // not on this platform
-                    }
-                }
-            } catch (Exception e) {
-                problem = Controller.describe(e);
-            }
-            String error = problem;
-            javax.swing.SwingUtilities.invokeLater(() -> {
-                refreshAccounts();
-                if (error != null) {
-                    ctx.frame().toast(Toast.Kind.ERROR, "Could not look up your account", error);
-                } else if (found.isEmpty()) {
-                    ctx.frame().toast(Toast.Kind.INFO, "No scores for this Steam account",
-                            "Neither ScoreSaber nor BeatLeader has a player with this Steam account. Use Link… to search instead.");
-                } else {
-                    StringBuilder msg = new StringBuilder("Link these accounts?\n\n");
-                    for (PlayerProfile p : found) msg.append(p.platform().displayName()).append(":  ").append(p.name())
-                            .append("\n    ").append(AccountDialog.describe(p)).append("\n");
-                    if (javax.swing.JOptionPane.showConfirmDialog(ctx.frame(), msg.toString(), "Use my Steam account",
-                            javax.swing.JOptionPane.OK_CANCEL_OPTION) == javax.swing.JOptionPane.OK_OPTION) {
-                        found.forEach(ctx.controller()::linkAccountQuietly);
-                        ctx.controller().refreshScores();
-                    }
-                }
-            });
-        });
     }
 
     private JComponent downloadsCard(Settings s) {

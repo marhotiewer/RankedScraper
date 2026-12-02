@@ -51,8 +51,6 @@ jobs:
             echo
             echo "**How to use:** download \`$JAR\` below and double-click it."
             echo "Needs Java 21 or newer ([get Java](https://adoptium.net/temurin/releases/?version=21))."
-            echo
-            echo "Command line: \`java -jar $JAR --help\`"
           } > notes.md
 
           gh release create "$TAG" "$JAR" \

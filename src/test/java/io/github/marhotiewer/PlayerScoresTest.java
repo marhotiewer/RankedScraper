@@ -9,14 +9,13 @@ import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 import static io.github.marhotiewer.RankedSongTest.bl;
 import static io.github.marhotiewer.RankedSongTest.ss;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** PlayerApi parsing, ScoreBook matching and filters, ScoreCache, Steam accounts. */
+/** PlayerApi parsing, ScoreBook matching and filters, ScoreCache. */
 class PlayerScoresTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -84,16 +83,6 @@ class PlayerScoresTest {
         assertEquals("x", new PlayerProfile(Platform.BEATLEADER, "x", " ", null, null, 0, 0, 0, 0, 0).name(), "blank name: the id");
     }
 
-    @Test
-    void extractsIdsFromLinksAndNumbers() {
-        assertEquals(Optional.of("2429129807113296"), PlayerApi.extractId("https://scoresaber.com/u/2429129807113296?page=2"));
-        assertEquals(Optional.of("76561198166061709"), PlayerApi.extractId("beatleader.xyz/u/76561198166061709"));
-        assertEquals(Optional.of("76561198166061709"), PlayerApi.extractId("https://www.beatleader.com/u/76561198166061709"));
-        assertEquals(Optional.of("76561198166061709"), PlayerApi.extractId(" 76561198166061709 "));
-        assertEquals(Optional.empty(), PlayerApi.extractId("Taichidesu"));
-        assertEquals(Optional.empty(), PlayerApi.extractId("123"), "too short to be an id: searched as a name");
-    }
-
     // ---------------------------------------------------------------- ScoreBook
 
     private static PlayerScore score(Platform p, String lb, String hash, String diff, double acc, double pp, boolean fc) {
@@ -154,7 +143,7 @@ class PlayerScoresTest {
         assertTrue(book.matches(song, ScoreBook.PlayFilter.UNPLAYED_DIFFICULTIES, 1));
     }
 
-    // ---------------------------------------------------------------- cache and Steam
+    // ---------------------------------------------------------------- cache
 
     @Test
     void cacheRoundTrips(@TempDir Path tmp) throws Exception {
@@ -164,30 +153,5 @@ class PlayerScoresTest {
         ScoreCache.save(tmp.resolve("s.json"), entries);
         assertEquals(entries, ScoreCache.load(tmp.resolve("s.json")));
         assertTrue(ScoreCache.load(tmp.resolve("missing.json")).isEmpty());
-    }
-
-    @Test
-    void readsSteamLoginUsers() {
-        String vdf = """
-                "users"
-                {
-                	"76561198000000001"
-                	{
-                		"AccountName"		"me"
-                		"PersonaName"		"My \\"Name\\""
-                		"MostRecent"		"0"
-                	}
-                	"76561198000000002"
-                	{
-                		"PersonaName"		"Other"
-                		"MostRecent"		"1"
-                	}
-                }
-                """;
-        var accounts = BeatSaberLocator.parseLoginUsers(vdf);
-        assertEquals(2, accounts.size());
-        assertEquals(new BeatSaberLocator.SteamAccount("76561198000000001", "My \"Name\"", false), accounts.getFirst());
-        assertTrue(accounts.get(1).mostRecent());
-        assertNotNull(BeatSaberLocator.steamAccounts());
     }
 }

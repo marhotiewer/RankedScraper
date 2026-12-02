@@ -183,21 +183,15 @@ final class Controller {
     /** Links the player's account on their platform and reads their scores. */
     void linkAccount(PlayerProfile profile) {
         Platform p = profile.platform();
-        linkAccountQuietly(profile);
+        settings.setPlayer(p, profile.id(), profile.name());
+        scoreEntries.remove(p);
+        state.setScores(scoreEntries, settings.linkedPlatforms());
+        log.info("Linked " + p.displayName() + " account " + profile.name() + " (" + profile.id() + ")");
         if (busy()) {
             notifier.notify(Toast.Kind.INFO, "Account linked", "Your scores are read at the next sync.");
         } else {
             run("Reading scores", () -> scoresNow(EnumSet.of(p)));
         }
-    }
-
-    /** Links an account without reading its scores yet (call {@link #refreshScores()} after linking several). */
-    void linkAccountQuietly(PlayerProfile profile) {
-        Platform p = profile.platform();
-        settings.setPlayer(p, profile.id(), profile.name());
-        scoreEntries.remove(p);
-        state.setScores(scoreEntries, settings.linkedPlatforms());
-        log.info("Linked " + p.displayName() + " account " + profile.name() + " (" + profile.id() + ")");
     }
 
     void unlinkAccount(Platform p) {

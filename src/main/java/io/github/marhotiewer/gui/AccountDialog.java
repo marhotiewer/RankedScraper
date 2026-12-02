@@ -38,7 +38,7 @@ import static io.github.marhotiewer.gui.Theme.SECTION;
 import static io.github.marhotiewer.gui.Theme.px;
 
 /**
- * Finds a player on one platform by name, profile link or id, and returns the one you pick.
+ * Finds a player on one platform by name, and returns the one you pick.
  * Every result shows name, rank and pp, so you can check it is really you before linking.
  */
 @SuppressWarnings("serial") // Swing components are never serialized here
@@ -61,7 +61,7 @@ final class AccountDialog extends JDialog {
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
         query.setText(initial);
-        query.putClientProperty("JTextField.placeholderText", "Your player name, profile link or player ID");
+        query.putClientProperty("JTextField.placeholderText", "Your player name");
         query.putClientProperty("JTextField.showClearButton", true);
         search = Widgets.button("Search", Icons.of(Icons.Kind.SEARCH, 16), this::search);
         link = Widgets.primary("Link account", Icons.of(Icons.Kind.CHECK, 16, Color.WHITE), this::choose);
@@ -82,8 +82,8 @@ final class AccountDialog extends JDialog {
         scroll.setBorder(BorderFactory.createLineBorder(Theme.border()));
         scroll.setPreferredSize(new Dimension(px(460), px(240)));
 
-        JLabel intro = Widgets.dim("<html>Scores are public, so no password is needed. Search for your name, or paste your "
-                + platform.displayName() + " profile link.</html>");
+        JLabel intro = Widgets.dim("<html>Search for your " + platform.displayName()
+                + " player name and pick yourself. Scores are public, so no password is needed.</html>");
         JPanel searchRow = Widgets.transparent(new BorderLayout(px(GAP), 0));
         searchRow.add(query, BorderLayout.CENTER);
         searchRow.add(search, BorderLayout.EAST);
@@ -145,7 +145,7 @@ final class AccountDialog extends JDialog {
                 SwingUtilities.invokeLater(() -> {
                     if (mine != generation) return;
                     found.forEach(results::addElement);
-                    status.setText(found.isEmpty() ? "No player found. Check the spelling, or paste your profile link."
+                    status.setText(found.isEmpty() ? "No player found. Check the spelling of your player name."
                             : found.size() == 1 ? "Is this you? Choose Link account." : Format.plural(found.size(), "player", "players") + " found");
                     if (!found.isEmpty()) list.setSelectedIndex(0);
                 });

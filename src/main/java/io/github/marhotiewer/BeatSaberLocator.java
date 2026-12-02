@@ -26,52 +26,6 @@ public final class BeatSaberLocator {
     private BeatSaberLocator() {
     }
 
-    /** A Steam account that has signed in on this computer. */
-    public record SteamAccount(String id, String name, boolean mostRecent) { }
-
-    private static final Pattern STEAM_USER = Pattern.compile("\"(7656\\d{13})\"\\s*\\{([^}]*)\\}");
-    private static final Pattern VDF_FIELD = Pattern.compile("\"(\\w+)\"\\s+\"((?:[^\"\\\\]|\\\\.)*)\"");
-
-    /**
-     * The Steam accounts that signed in on this computer (from Steam's loginusers.vdf), the most
-     * recent first. On ScoreSaber and BeatLeader a Steam player's id is their Steam id.
-     */
-    public static List<SteamAccount> steamAccounts() {
-        Set<String> seen = new LinkedHashSet<>();
-        List<SteamAccount> accounts = new ArrayList<>();
-        for (Path steam : steamRoots()) {
-            Path file = steam.resolve("config").resolve("loginusers.vdf");
-            try {
-                if (!Files.isRegularFile(file)) continue;
-                for (SteamAccount a : parseLoginUsers(Files.readString(file, StandardCharsets.UTF_8))) {
-                    if (seen.add(a.id())) accounts.add(a);
-                }
-            } catch (IOException | RuntimeException ignored) {
-                // unreadable: try the next Steam folder
-            }
-        }
-        accounts.sort((a, b) -> Boolean.compare(b.mostRecent(), a.mostRecent()));
-        return accounts;
-    }
-
-    /** The accounts in a loginusers.vdf file. */
-    static List<SteamAccount> parseLoginUsers(String vdf) {
-        List<SteamAccount> list = new ArrayList<>();
-        Matcher m = STEAM_USER.matcher(vdf);
-        while (m.find()) {
-            String name = "";
-            boolean recent = false;
-            Matcher f = VDF_FIELD.matcher(m.group(2));
-            while (f.find()) {
-                String value = f.group(2).replaceAll("\\\\(.)", "$1");
-                if (f.group(1).equalsIgnoreCase("PersonaName")) name = value;
-                if (f.group(1).equalsIgnoreCase("MostRecent")) recent = value.equals("1");
-            }
-            list.add(new SteamAccount(m.group(1), name, recent));
-        }
-        return list;
-    }
-
     /** The CustomLevels folders of every Beat Saber install found, most likely first. */
     public static List<Path> findSongFolders() {
         Set<Path> found = new LinkedHashSet<>();

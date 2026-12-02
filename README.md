@@ -4,8 +4,7 @@ Get every ranked ScoreSaber and BeatLeader Beat Saber map you don't have yet, an
 exactly where you stand in the ranked pool.
 
 Songs you already have are recognised by their level hash, so renamed folders are
-detected too and nothing is downloaded twice. Use the desktop app, or run it headless
-from the command line.
+detected too and nothing is downloaded twice.
 
 <p align="center">
   <img src="docs/screenshots/overview.png" width="820" alt="Overview: coverage ring, per-platform progress and star distribution">
@@ -45,9 +44,8 @@ from the command line.
 - Right-click to open the folder, copy the `!bsr` request command or hash, or open the map on BeatSaver, ScoreSaber or BeatLeader.
 
 **Your scores** (Settings → Accounts)
-- Link your ScoreSaber and BeatLeader accounts: search by name, paste your profile link or ID, or
-  press *Use my Steam account*. Scores are public, so no password or login is needed. Your
-  ScoreSaber and BeatLeader IDs can differ, so each platform has its own account.
+- Link your ScoreSaber and BeatLeader accounts by searching your player name. Scores are public,
+  so no password or login is needed. Each platform has its own account.
 - Browse gets *Your acc* and *Your PP* columns (with a full-combo tag) and filters: *Played*,
   *Not played*, *Not full combo*, *Unplayed difficulties* and *Accuracy below X %*.
 - Song details show your accuracy, PP, rank and result on every ranked difficulty.
@@ -72,8 +70,6 @@ from the command line.
 
 Needs Java 21 or newer ([get Java](https://adoptium.net/temurin/releases/?version=21)).
 
-### Desktop app
-
 Double-click `RankedScraper.jar`, or run `java -jar RankedScraper.jar`.
 
 1. The app looks for your Beat Saber install. If it doesn't find it, click the folder at the
@@ -84,44 +80,6 @@ Double-click `RankedScraper.jar`, or run `java -jar RankedScraper.jar`.
 Your settings are remembered. The app's own data (saved ranked list, hash cache, cover
 thumbnails) lives in `%APPDATA%\RankedScraper` on Windows, `~/Library/Application Support/RankedScraper`
 on macOS and `~/.local/share/RankedScraper` on Linux. Settings → *App data* opens it.
-
-### Command line
-
-With arguments it runs headless, without a window:
-
-```
-java -jar RankedScraper.jar -d "D:/Beat Saber/Beat Saber_Data/CustomLevels"
-```
-
-| Option                  | Meaning                                                              |
-|-------------------------|----------------------------------------------------------------------|
-| `-d`, `--dir <folder>`  | songs folder (default: the Beat Saber install found on this PC)      |
-| `--detect`              | list the Beat Saber songs folders found, then exit                   |
-| `-p`, `--platform <p>`  | `any` (default), `ss`, `bl`, `both`, `ss-only` or `bl-only` (`ss` includes maps ranked on both; `ss-only` leaves those out) |
-| `--min-stars <n>`       | only maps with a ranked difficulty of at least n stars               |
-| `--max-stars <n>`       | only maps with a ranked difficulty of at most n stars                |
-| `-s`, `--search <text>` | only maps whose name, artist, mapper or key contain the words        |
-| `-n`, `--dry-run`       | only list the missing maps, download nothing                         |
-| `-j`, `--parallel <n>`  | downloads at the same time, 1 to 8 (default 4)                       |
-| `--playlist <file>`     | also write a `.bplist` playlist of every matching ranked map         |
-| `--csv <file>`          | also write a CSV of every matching ranked map                        |
-| `--offline`             | use the ranked list from the last sync instead of fetching it        |
-| `--no-cache`            | hash every song folder again instead of using the hash cache         |
-| `--ss-player <id>`      | your ScoreSaber player ID or profile link                            |
-| `--bl-player <id>`      | your BeatLeader player ID or profile link                            |
-| `--unplayed`            | only maps you have not played (needs `--ss-player` or `--bl-player`) |
-| `-v`, `--version`       | show the version                                                     |
-| `-h`, `--help`          | show help                                                            |
-
-Examples:
-
-```
-java -jar RankedScraper.jar --platform ss --min-stars 8 --dry-run
-java -jar RankedScraper.jar --playlist "D:/Beat Saber/Playlists/ranked.bplist" -n
-java -jar RankedScraper.jar --ss-player https://scoresaber.com/u/76561198000000000 --unplayed --min-stars 10
-```
-
-Exit code: `0` success, `1` an error occurred or a download failed, `2` invalid arguments.
 
 ## Speed and politeness
 
@@ -163,7 +121,7 @@ The engine is a set of small, self-contained classes in `io.github.marhotiewer`:
 | `RankedSongScraper`   | ranked maps from ScoreSaber and BeatLeader, with stars per difficulty | Jackson, `RankedSong`         |
 | `RankedSong`, `RankedDifficulty`, `Platform` | the ranked map model                        | nothing                           |
 | `SongFilter`          | filter ranked maps by text, platform and star range               | `RankedSong`                      |
-| `PlayerApi`           | find players, read a profile and every ranked score (no login)    | Jackson                           |
+| `PlayerApi`           | find players by name, read a profile and every ranked score (no login) | Jackson                           |
 | `ScoreBook`           | match scores to ranked maps: per-map stats and "your scores" filters | `RankedSong`, `PlayerScore`    |
 | `ScoreCache`          | save and load players' scores as JSON                             | Jackson                           |
 | `RankedListCache`     | save and load a ranked list as JSON                               | Jackson, `RankedSong`             |
@@ -173,8 +131,8 @@ The engine is a set of small, self-contained classes in `io.github.marhotiewer`:
 | `MapInfo`             | cover, BPM and difficulties from a map's `Info.dat`               | Jackson                           |
 | `FolderOpener`        | open a folder in Explorer / Finder / file manager                 | nothing                           |
 
-The front ends are built on top: `Main` (entry point and command line) and the Swing app in
-`io.github.marhotiewer.gui` (FlatLaf with the Inter font).
+The app is built on top of them: `Main` starts the Swing app in `io.github.marhotiewer.gui`
+(FlatLaf with the Inter font).
 
 All long-running methods follow the same rules, which makes them easy to put behind a GUI:
 

@@ -11,19 +11,15 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static io.github.marhotiewer.RankedSongScraper.text;
 
 /**
- * Public player data from ScoreSaber and BeatLeader: find players, read a profile and read every
- * ranked score. No login is needed: scores on both platforms are public.
+ * Public player data from ScoreSaber and BeatLeader: find players by name, read a profile and read
+ * every ranked score. No login is needed: scores on both platforms are public.
  *
- * <p>The ids differ per platform: someone's ScoreSaber id may not be their BeatLeader id. On
- * BeatLeader, other linked ids (Steam, Oculus, ScoreSaber) also resolve to the player, so always
- * use the id of the returned profile.
+ * <p>The ids differ per platform: someone's ScoreSaber id may not be their BeatLeader id, so use
+ * the id of a profile found on the same platform.
  *
  * <p>Requests are paced like {@link RankedSongScraper} (5 per second per platform) with the same
  * retries and deadlines. Close the instance to release its connections. Thread-safe.
@@ -40,9 +36,6 @@ public final class PlayerApi implements AutoCloseable {
 
     private static final int PAGE_SIZE = 100;
     private static final int MAX_PAGES = 500; // 50,000 scores: a safety cap against endless loops
-    private static final Pattern PROFILE_LINK = Pattern.compile(
-            "(?i)(?:scoresaber\\.com|beatleader\\.(?:xyz|com|net))/u/([A-Za-z0-9_-]+)");
-    private static final Pattern PLAIN_ID = Pattern.compile("\\d{5,20}");
 
     private final HttpClient client = JsonHttp.newClient();
     private final Map<Platform, JsonHttp.RateLimiter> limiters = new EnumMap<>(Platform.class);
@@ -56,21 +49,10 @@ public final class PlayerApi implements AutoCloseable {
         client.shutdownNow();
     }
 
-    /**
-     * Finds players for what the user typed: a profile link or id gives that one player (if it
-     * exists), anything else searches by name.
-     */
-    public List<PlayerProfile> find(Platform platform, String input) throws IOException, InterruptedException {
-        String query = input == null ? "" : input.trim();
+    /** Finds players whose name contains the text (as the platform's own player search does). */
+    public List<PlayerProfile> find(Platform platform, String name) throws IOException, InterruptedException {
+        String query = name == null ? "" : name.trim();
         if (query.isEmpty()) return List.of();
-        Optional<String> id = extractId(query);
-        if (id.isPresent()) {
-            try {
-                return List.of(profile(platform, id.get()));
-            } catch (FileNotFoundException e) {
-                return List.of();
-            }
-        }
         String q = URLEncoder.encode(query, StandardCharsets.UTF_8);
         if (platform == Platform.SCORESABER) {
             JsonNode root;
@@ -129,14 +111,6 @@ public final class PlayerApi implements AutoCloseable {
     }
 
     // ---------------------------------------------------------------- parsing (package-private for tests)
-
-    /** The player id in a profile link, or the input itself if it is a plain numeric id. */
-    static Optional<String> extractId(String input) {
-        Matcher m = PROFILE_LINK.matcher(input);
-        if (m.find()) return Optional.of(m.group(1));
-        String t = input.trim();
-        return PLAIN_ID.matcher(t).matches() ? Optional.of(t) : Optional.empty();
-    }
 
     static PlayerProfile parseScoreSaberProfile(JsonNode p) {
         return new PlayerProfile(Platform.SCORESABER, text(p, "id"), text(p, "name"), text(p, "profilePicture"),

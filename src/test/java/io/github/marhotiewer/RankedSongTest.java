@@ -57,11 +57,4 @@ class RankedSongTest {
         assertEquals("Standard", new RankedDifficulty(Platform.BEATLEADER, " ", "Hard", 1, "", 0).characteristic());
         assertEquals(5, RankedDifficulty.rank("Weird"));
     }
-
-    @Test
-    void parsesPlatforms() {
-        assertEquals(Platform.SCORESABER, Platform.parse(" SS "));
-        assertEquals(Platform.BEATLEADER, Platform.parse("beatleader"));
-        assertThrows(IllegalArgumentException.class, () -> Platform.parse("x"));
-    }
 }

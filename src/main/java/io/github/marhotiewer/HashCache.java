@@ -50,11 +50,6 @@ public final class HashCache {
         this.file = file;
     }
 
-    /** A cache that is never saved. */
-    public static HashCache inMemory() {
-        return new HashCache(null);
-    }
-
     /** Loads the cache from the file; starts empty if it is missing or unreadable. */
     public static HashCache load(Path file) {
         HashCache cache = new HashCache(file);
@@ -96,7 +91,6 @@ public final class HashCache {
 
     /**
      * Writes the cache file (atomically where possible), dropping folders that no longer exist.
-     * Does nothing for an in-memory cache.
      */
     public void save() throws IOException {
         if (file == null) return;
