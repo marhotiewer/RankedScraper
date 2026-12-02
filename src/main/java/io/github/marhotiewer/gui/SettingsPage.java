@@ -5,14 +5,12 @@ import io.github.marhotiewer.BeatSaberLocator;
 import io.github.marhotiewer.SongBatchDownloader;
 import io.github.marhotiewer.SongFilter;
 
-import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.JRadioButton;
 import javax.swing.JSpinner;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
@@ -203,27 +201,23 @@ final class SettingsPage extends Page {
     }
 
     private JComponent appearanceCard(Settings s) {
-        JRadioButton dark = flush(new JRadioButton("Dark", s.theme() == Settings.Theme.DARK));
-        JRadioButton light = flush(new JRadioButton("Light", s.theme() == Settings.Theme.LIGHT));
-        ButtonGroup g = new ButtonGroup();
-        g.add(dark);
-        g.add(light);
-        dark.addActionListener(e -> App.applyTheme(Settings.Theme.DARK, s.accent()));
-        light.addActionListener(e -> App.applyTheme(Settings.Theme.LIGHT, s.accent()));
-        ctx.frame().onThemeChange(() -> {
-            dark.setSelected(s.theme() == Settings.Theme.DARK);
-            light.setSelected(s.theme() == Settings.Theme.LIGHT);
-        });
+        // the same Light / Dark switch style as in the sidebar, kept in sync with it
+        Settings.Theme[] themes = {Settings.Theme.LIGHT, Settings.Theme.DARK};
+        Widgets.Segmented theme = new Widgets.Segmented(new String[]{"Light", "Dark"},
+                s.theme() == Settings.Theme.LIGHT ? 0 : 1, 72, i -> App.applyTheme(themes[i], s.accent()));
+        ctx.frame().onThemeChange(() -> theme.setSelected(s.theme() == Settings.Theme.LIGHT ? 0 : 1));
 
+        // swatches exactly as tall as the switch above, so both rows have the same height and left edge
+        int size = theme.getPreferredSize().height;
         JPanel swatches = Widgets.transparent(null);
         swatches.setLayout(new javax.swing.BoxLayout(swatches, javax.swing.BoxLayout.X_AXIS));
         for (Settings.Accent a : Settings.Accent.values()) {
-            if (swatches.getComponentCount() > 0) swatches.add(javax.swing.Box.createHorizontalStrut(px(10)));
-            swatches.add(new Swatch(a, s, accent -> App.applyTheme(s.theme(), accent)));
+            if (swatches.getComponentCount() > 0) swatches.add(javax.swing.Box.createHorizontalStrut(px(GAP)));
+            swatches.add(new Swatch(a, s, size, accent -> App.applyTheme(s.theme(), accent)));
         }
 
         Form f = new Form();
-        f.row("Theme", Widgets.row(SECTION, dark, light), null);
+        f.row("Theme", Widgets.row(0, theme), null);
         f.row("Accent color", swatches, null);
         return Widgets.card("Appearance", null, f.panel);
     }
@@ -308,7 +302,7 @@ final class SettingsPage extends Page {
         ctx.frame().toast(Toast.Kind.SUCCESS, "Beat Saber found", pick.toString());
     }
 
-    /** No margin around a check box or radio button, so its box lines up with the text above it. */
+    /** No margin around a check box, so its box lines up with the text above it. */
     private static <T extends javax.swing.AbstractButton> T flush(T b) {
         b.setMargin(new java.awt.Insets(0, 0, 0, 0));
         return b;
@@ -351,15 +345,20 @@ final class SettingsPage extends Page {
         }
     }
 
-    /** A round accent color button; the current one has a ring. */
+    /**
+     * A round accent color button that fills its whole square, so every swatch has the same size and
+     * edges. The current one shows a ring cut into the circle, never a bigger outline that would
+     * change its size or push its neighbours.
+     */
     private static final class Swatch extends JComponent {
         private final Settings.Accent accent;
         private final Settings settings;
+        private boolean hover;
 
-        Swatch(Settings.Accent accent, Settings settings, Consumer<Settings.Accent> onPick) {
+        Swatch(Settings.Accent accent, Settings settings, int size, Consumer<Settings.Accent> onPick) {
             this.accent = accent;
             this.settings = settings;
-            Dimension d = new Dimension(px(30), px(30));
+            Dimension d = new Dimension(size, size);
             setPreferredSize(d);
             setMaximumSize(d);
             setMinimumSize(d);
@@ -370,23 +369,35 @@ final class SettingsPage extends Page {
                 public void mouseClicked(MouseEvent e) {
                     onPick.accept(accent);
                 }
+
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    hover = true;
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    hover = false;
+                    repaint();
+                }
             });
         }
 
         @Override
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = Theme.smooth((Graphics2D) g.create());
-            int d = Math.min(getWidth(), getHeight());
-            boolean current = settings.accent() == accent;
-            if (current) { // the ring's outer edge touches the component's edge, like other controls
+            float d = Math.min(getWidth(), getHeight());
+            Color color = new Color(accent.rgb);
+            g2.setColor(hover && settings.accent() != accent ? Theme.mix(color, Color.WHITE, 0.15) : color);
+            g2.fill(new java.awt.geom.Ellipse2D.Float(0, 0, d, d));
+            if (settings.accent() == accent) { // a ring in the card's color, cut into the circle
                 float stroke = px(2f);
-                g2.setColor(new Color(accent.rgb));
+                float inset = px(3f) + stroke / 2;
+                g2.setColor(Theme.card());
                 g2.setStroke(new java.awt.BasicStroke(stroke));
-                g2.draw(new java.awt.geom.Ellipse2D.Float(stroke / 2, stroke / 2, d - stroke, d - stroke));
+                g2.draw(new java.awt.geom.Ellipse2D.Float(inset, inset, d - 2 * inset, d - 2 * inset));
             }
-            int inset = px(5);
-            g2.setColor(new Color(accent.rgb));
-            g2.fillOval(inset, inset, d - 2 * inset, d - 2 * inset);
             g2.dispose();
         }
     }
