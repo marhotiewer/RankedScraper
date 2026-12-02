@@ -10,10 +10,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -21,11 +23,11 @@ import java.util.Set;
  * Scrapes the ranked leaderboards of ScoreSaber and BeatLeader and merges them
  * into one entry per song (keyed by lowercase hash, not per difficulty).
  *
- * Requires Java 11+ and Jackson (com.fasterxml.jackson.core:jackson-databind).
- *
- * Progress reporting is optional: pass a {@link ProgressListener} to
- * {@link #scrape(ProgressListener)}, or call {@link #scrape()} for none.
+ * Progress reporting is optional: pass a {@link ProgressListener} or null.
  * Progress is reported per platform and restarts from 0 for each one.
+ * To cancel, interrupt the thread running scrape(); it then throws InterruptedException.
+ *
+ * Requires Java 17+ and Jackson (com.fasterxml.jackson.core:jackson-databind).
  */
 public class RankedSongScraper {
 
@@ -70,29 +72,31 @@ public class RankedSongScraper {
         default void onPlatformFinished(Platform platform) { }
     }
 
-    /** One song, regardless of how many difficulties are ranked. */
-    public static final class RankedSong {
+    /**
+     * One song, regardless of how many difficulties are ranked.
+     *
+     * @param hash     lowercase level hash
+     * @param rankedOn the platforms this song is ranked on (never empty, unmodifiable)
+     */
+    public record RankedSong(String hash, String name, String artist, String mapper, Set<Platform> rankedOn) {
+        public boolean isRankedOn(Platform platform) { return rankedOn.contains(platform); }
+        public boolean isRankedOnBoth() { return rankedOn.size() == Platform.values().length; }
+    }
+
+    /** Mutable form of {@link RankedSong} used while merging both platforms. */
+    private static final class SongBuilder {
         private final String hash;
         private String name = "";
         private String artist = "";
         private String mapper = "";
         private final Set<Platform> rankedOn = EnumSet.noneOf(Platform.class);
 
-        private RankedSong(String hash) {
+        private SongBuilder(String hash) {
             this.hash = hash;
         }
 
-        public String getHash() { return hash; }
-        public String getName() { return name; }
-        public String getArtist() { return artist; }
-        public String getMapper() { return mapper; }
-        public Set<Platform> getRankedOn() { return EnumSet.copyOf(rankedOn); }
-        public boolean isRankedOn(Platform p) { return rankedOn.contains(p); }
-        public boolean isRankedOnBoth() { return rankedOn.size() == Platform.values().length; }
-
-        @Override
-        public String toString() {
-            return hash + " | " + name + " | " + artist + " | " + mapper + " | " + rankedOn;
+        private RankedSong build() {
+            return new RankedSong(hash, name, artist, mapper, Collections.unmodifiableSet(EnumSet.copyOf(rankedOn)));
         }
     }
 
@@ -112,11 +116,6 @@ public class RankedSongScraper {
             .build();
     private final ObjectMapper mapper = new ObjectMapper();
 
-    /** Scrapes without progress reporting. */
-    public List<RankedSong> scrape() throws IOException, InterruptedException {
-        return scrape(null);
-    }
-
     /**
      * Fetches both platforms and returns one entry per song, sorted by name.
      * Throws if either platform fails.
@@ -126,18 +125,19 @@ public class RankedSongScraper {
     public List<RankedSong> scrape(ProgressListener listener) throws IOException, InterruptedException {
         ProgressListener progress = listener != null ? listener : (p, done, total) -> { };
 
-        Map<String, RankedSong> songs = new LinkedHashMap<>();
+        Map<String, SongBuilder> songs = new LinkedHashMap<>();
         scrapeScoreSaber(songs, progress);
         scrapeBeatLeader(songs, progress);
 
-        List<RankedSong> result = new ArrayList<>(songs.values());
-        result.sort(Comparator.comparing(s -> s.getName().toLowerCase()));
+        List<RankedSong> result = new ArrayList<>(songs.size());
+        for (SongBuilder song : songs.values()) result.add(song.build());
+        result.sort(Comparator.comparing(s -> s.name().toLowerCase(Locale.ROOT)));
         return result;
     }
 
     // ---------------------------------------------------------------- ScoreSaber
 
-    private void scrapeScoreSaber(Map<String, RankedSong> songs, ProgressListener progress)
+    private void scrapeScoreSaber(Map<String, SongBuilder> songs, ProgressListener progress)
             throws IOException, InterruptedException {
         Platform platform = Platform.SCORESABER;
         notifyStart(progress, platform);
@@ -170,7 +170,7 @@ public class RankedSongScraper {
 
     // ---------------------------------------------------------------- BeatLeader
 
-    private void scrapeBeatLeader(Map<String, RankedSong> songs, ProgressListener progress)
+    private void scrapeBeatLeader(Map<String, SongBuilder> songs, ProgressListener progress)
             throws IOException, InterruptedException {
         Platform platform = Platform.BEATLEADER;
         notifyStart(progress, platform);
@@ -224,12 +224,12 @@ public class RankedSongScraper {
     // ---------------------------------------------------------------- helpers
 
     /** Adds or updates the song; fills in blank fields from whichever platform has them. */
-    private static void merge(Map<String, RankedSong> songs, Platform platform,
+    private static void merge(Map<String, SongBuilder> songs, Platform platform,
                               String hash, String name, String artist, String mapper) {
         if (hash.isEmpty()) return;
-        String key = hash.toLowerCase();
+        String key = hash.toLowerCase(Locale.ROOT);
 
-        RankedSong song = songs.computeIfAbsent(key, RankedSong::new);
+        SongBuilder song = songs.computeIfAbsent(key, SongBuilder::new);
         song.rankedOn.add(platform);
         if (song.name.isEmpty()) song.name = name;
         if (song.artist.isEmpty()) song.artist = artist;
@@ -243,7 +243,7 @@ public class RankedSongScraper {
         return value.asText("").trim();
     }
 
-    /** GET + parse JSON, with retries on network errors, 429 and 5xx responses. */
+    /** GET + parse JSON, with retries on network errors, 429 and 5xx responses. A 404 or other 4xx fails at once. */
     private JsonNode fetchJson(String url) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(30))
@@ -255,8 +255,14 @@ public class RankedSongScraper {
         IOException lastError = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             long backoffMs = 1000L * (1L << (attempt - 1)); // 1s, 2s, 4s, 8s, 16s
+            HttpResponse<String> response = null;
             try {
-                HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            } catch (IOException e) {
+                lastError = e; // timeouts, resets, TLS hiccups: all worth retrying
+            }
+
+            if (response != null) {
                 int status = response.statusCode();
 
                 if (status == 200) {
@@ -270,8 +276,6 @@ public class RankedSongScraper {
                 } else {
                     throw new IOException("HTTP " + status + " from " + url); // other 4xx: retrying won't help
                 }
-            } catch (java.net.http.HttpTimeoutException | java.net.ConnectException e) {
-                lastError = e;
             }
             if (attempt < MAX_ATTEMPTS) Thread.sleep(backoffMs);
         }

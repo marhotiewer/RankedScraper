@@ -1,0 +1,57 @@
+# RankedScraper
+
+Downloads every ranked ScoreSaber and BeatLeader Beat Saber map that is not yet
+in your songs folder. Songs you already have are recognised by their level hash,
+so renamed folders are detected too and nothing is downloaded twice.
+
+## Build
+
+Requires Java 27 and Maven.
+
+```
+mvn package
+```
+
+This creates `target/RankedScraper.jar`, a single runnable jar.
+
+## Run
+
+```
+RankedScraper -d "D:/Beat Saber/Beat Saber_Data/CustomLevels"
+```
+
+Run it from this folder: `RankedScraper` in cmd, `.\RankedScraper` in PowerShell,
+`./RankedScraper` on Linux/macOS. Or call the jar directly from anywhere:
+`java -jar path/to/RankedScraper.jar -d <folder>`.
+
+| Option                | Meaning                                              |
+|-----------------------|------------------------------------------------------|
+| `-d`, `--dir <folder>`| songs folder to check and download into (required)   |
+| `-n`, `--dry-run`     | only list the missing songs, download nothing        |
+| `-h`, `--help`        | show help                                            |
+
+Exit code: `0` success, `1` an error occurred or a download failed, `2` invalid arguments.
+
+## Using the classes in other projects
+
+Every class except `Main` is self-contained and can be copied on its own
+(along with what it depends on):
+
+| Class                 | Does                                                   | Depends on              |
+|-----------------------|--------------------------------------------------------|-------------------------|
+| `BeatmapHasher`       | SongCore-compatible level hash of a map folder         | nothing                 |
+| `SongLibrary`         | which hashes are installed in a songs folder           | `BeatmapHasher`         |
+| `SongDownloader`      | download + extract one map by hash from BeatSaver      | nothing                 |
+| `SongBatchDownloader` | download many hashes, one result per song              | `SongDownloader`        |
+| `RankedSongScraper`   | ranked song list from ScoreSaber and BeatLeader        | Jackson                 |
+
+All long-running methods follow the same rules, which makes them easy to put
+behind a GUI:
+
+- they take an optional progress listener (`null` for none) that reports
+  `done / total` counts, ready for a progress bar;
+- callbacks run on the calling thread, so run the work on a background thread
+  and hop to the UI thread inside the callback (`SwingUtilities.invokeLater`,
+  `Platform.runLater`, ...);
+- an exception thrown by a listener never breaks the work;
+- interrupting the thread cancels the work with an `InterruptedException`.

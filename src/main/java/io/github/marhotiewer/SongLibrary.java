@@ -25,7 +25,7 @@ import java.util.Set;
  * if (!library.contains(hash)) { ... download it ... }
  * </pre>
  *
- * <p>Instances are immutable snapshots: scan again to see changes on disk. Requires Java 16+,
+ * <p>Instances are immutable snapshots: scan again to see changes on disk. Requires Java 17+,
  * depends only on {@link BeatmapHasher}.
  */
 public final class SongLibrary {
@@ -62,6 +62,7 @@ public final class SongLibrary {
      */
     public static SongLibrary scan(Path songsRoot, ProgressListener listener)
             throws IOException, InterruptedException {
+        ProgressListener progress = listener != null ? listener : (f, done, total) -> { };
         Path root = songsRoot.toAbsolutePath().normalize();
         Map<String, Path> foldersByHash = new LinkedHashMap<>();
         List<UnreadableFolder> unreadable = new ArrayList<>();
@@ -73,7 +74,7 @@ public final class SongLibrary {
         List<Path> folders = listSongFolders(root);
         int scanned = 0;
         for (Path folder : folders) {
-            if (Thread.interrupted()) throw new InterruptedException("Scan cancelled");
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Scan cancelled");
 
             try {
                 foldersByHash.putIfAbsent(BeatmapHasher.hash(folder), folder); // first copy wins on duplicates
@@ -82,9 +83,7 @@ public final class SongLibrary {
             }
 
             scanned++;
-            if (listener != null) {
-                try { listener.onFolderScanned(folder, scanned, folders.size()); } catch (RuntimeException ignored) { }
-            }
+            notifyScanned(progress, folder, scanned, folders.size());
         }
         return new SongLibrary(root, foldersByHash, unreadable);
     }
@@ -117,6 +116,11 @@ public final class SongLibrary {
     /** Folders that could not be hashed. */
     public List<UnreadableFolder> unreadable() {
         return unreadable;
+    }
+
+    // A misbehaving listener (e.g. a GUI exception) must never break the scan.
+    private static void notifyScanned(ProgressListener l, Path folder, int done, int total) {
+        try { l.onFolderScanned(folder, done, total); } catch (RuntimeException ignored) { }
     }
 
     private static List<Path> listSongFolders(Path root) throws IOException {

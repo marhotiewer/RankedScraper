@@ -21,7 +21,7 @@ import java.util.List;
  * callbacks. To cancel, interrupt that background thread: downloadAll() then
  * throws InterruptedException (already finished downloads stay on disk).
  *
- * Requires Java 16+ (records). Depends only on {@link SongDownloader}.
+ * Requires Java 17+. Depends only on {@link SongDownloader}.
  */
 public class SongBatchDownloader {
 

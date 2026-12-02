@@ -37,7 +37,7 @@ import java.util.zip.ZipInputStream;
  * limits) before anything touches the disk; only then are the files written.
  * No temp files are used. An existing folder is never overwritten: if the name
  * is taken, a short hash suffix is added. If writing fails, the partially
- * written folder is removed. Requires Java 11+, no external dependencies.
+ * written folder is removed. Requires Java 17+, no external dependencies.
  *
  * <pre>
  * Path folder = new SongDownloader().download("0123...40 hex chars", Path.of("D:/songs"));
