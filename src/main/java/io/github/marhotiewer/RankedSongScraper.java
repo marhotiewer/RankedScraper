@@ -10,8 +10,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -29,10 +30,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Scrapes the ranked leaderboards of ScoreSaber and BeatLeader and merges them
- * into one entry per song (keyed by lowercase hash, not per difficulty).
+ * Scrapes the ranked leaderboards of ScoreSaber and BeatLeader and merges them into one
+ * {@link RankedSong} per map (keyed by lowercase hash), keeping every ranked difficulty with its
+ * star rating, plus the BeatSaver key, cover, BPM, length and ranked date where the platforms give them.
  *
  * Both platforms are fetched at the same time, several pages at once, while each
  * platform is limited to {@value #REQUESTS_PER_SECOND} requests per second to stay polite.
@@ -43,24 +47,10 @@ import java.util.concurrent.TimeoutException;
  * Progress reporting is optional: pass a {@link ProgressListener} or null.
  * To cancel, interrupt the thread running scrape(); it then throws InterruptedException.
  *
- * Requires Java 21+ and Jackson (com.fasterxml.jackson.core:jackson-databind).
+ * Requires Java 21+ and Jackson (com.fasterxml.jackson.core:jackson-databind); uses
+ * {@link Platform}, {@link RankedSong} and {@link RankedDifficulty}.
  */
 public class RankedSongScraper {
-
-    public enum Platform {
-        SCORESABER("ScoreSaber"),
-        BEATLEADER("BeatLeader");
-
-        private final String displayName;
-
-        Platform(String displayName) {
-            this.displayName = displayName;
-        }
-
-        public String getDisplayName() {
-            return displayName;
-        }
-    }
 
     /**
      * Receives progress as pages are fetched, counted over both platforms together.
@@ -81,17 +71,6 @@ public class RankedSongScraper {
         default void onRateLimited(Platform platform, int secondsLeft) { }
     }
 
-    /**
-     * One song, regardless of how many difficulties are ranked.
-     *
-     * @param hash     lowercase level hash
-     * @param rankedOn the platforms this song is ranked on (never empty, unmodifiable)
-     */
-    public record RankedSong(String hash, String name, String artist, String mapper, Set<Platform> rankedOn) {
-        public boolean isRankedOn(Platform platform) { return rankedOn.contains(platform); }
-        public boolean isRankedOnBoth() { return rankedOn.size() == Platform.values().length; }
-    }
-
     private static final String SCORESABER_URL =
             "https://scoresaber.com/api/v2/leaderboards?status=RANKED&page=%d&limit=%d";
     private static final String BEATLEADER_URL =
@@ -105,11 +84,12 @@ public class RankedSongScraper {
     private static final Duration REQUEST_DEADLINE = Duration.ofSeconds(30); // whole request, body included
     private static final Duration MAX_RATE_LIMIT_WAIT = Duration.ofSeconds(90);
 
-    /** One song as listed by a platform, before merging. */
-    private record Entry(String hash, String name, String artist, String mapper) { }
+    /** One ranked difficulty as listed by a platform, before merging. */
+    record Entry(String hash, String name, String subName, String artist, String mapper, String key,
+                 String coverUrl, double bpm, int duration, RankedDifficulty difficulty) { }
 
     /** One fetched page. totalPages is 0 if the API did not say. */
-    private record Page(Platform platform, int number, List<Entry> entries, int totalPages) { }
+    record Page(Platform platform, int number, List<Entry> entries, int totalPages) { }
 
     /** Everything one scrape() call uses; nothing is shared between calls. */
     private record Session(HttpClient client, Map<Platform, RateLimiter> limiters) { }
@@ -183,20 +163,15 @@ public class RankedSongScraper {
             client.shutdownNow(); // release this scrape's connections and threads
         }
 
-        // merge in a fixed order (platform, then page), so the result never depends on timing
-        Map<String, SongBuilder> songs = new LinkedHashMap<>();
+        // merge in a fixed order (platform, then page), so the result never depends on timing.
+        // ScoreSaber comes first, so its key and cover win when both platforms have one.
+        List<Entry> entries = new ArrayList<>();
         for (Platform p : Platform.values()) {
             List<Page> list = new ArrayList<>(pages.getOrDefault(p, List.of()));
             list.sort(Comparator.comparingInt(Page::number));
-            for (Page page : list) {
-                for (Entry e : page.entries()) merge(songs, p, e);
-            }
+            for (Page page : list) entries.addAll(page.entries());
         }
-
-        List<RankedSong> result = new ArrayList<>(songs.size());
-        for (SongBuilder song : songs.values()) result.add(song.build());
-        result.sort(Comparator.comparing(s -> s.name().toLowerCase(Locale.ROOT)));
-        return result;
+        return merge(entries);
     }
 
     /** Fallback when the page count is unknown: keep fetching until a short or empty page. */
@@ -215,30 +190,81 @@ public class RankedSongScraper {
     private Page fetchPage(Session session, Platform platform, int number) throws IOException, InterruptedException {
         RateLimiter limiter = session.limiters().get(platform);
         return switch (platform) {
-            case SCORESABER -> {
-                JsonNode root = fetchJson(session.client(), String.format(SCORESABER_URL, number, PAGE_SIZE), limiter);
-                List<Entry> entries = new ArrayList<>();
-                for (JsonNode item : root.path("data")) {
-                    JsonNode map = item.path("map");
-                    entries.add(new Entry(text(map, "hash"), text(map, "songName"),
-                            text(map, "songAuthorName"), text(map, "levelAuthorName")));
-                }
-                int totalPages = root.path("metadata").path("totalPages").asInt(0);
-                yield new Page(platform, number, entries, totalPages);
-            }
-            case BEATLEADER -> {
-                JsonNode root = fetchJson(session.client(), String.format(BEATLEADER_URL, number, PAGE_SIZE), limiter);
-                List<Entry> entries = new ArrayList<>();
-                for (JsonNode item : root.path("data")) {
-                    JsonNode song = item.path("song");
-                    entries.add(new Entry(text(song, "hash"), text(song, "name"),
-                            text(song, "author"), text(song, "mapper")));
-                }
-                long total = root.path("metadata").path("total").asLong(0);
-                int totalPages = total > 0 ? (int) Math.min(MAX_PAGES, (total + PAGE_SIZE - 1) / PAGE_SIZE) : 0;
-                yield new Page(platform, number, entries, totalPages);
-            }
+            case SCORESABER -> parseScoreSaberPage(
+                    fetchJson(session.client(), String.format(SCORESABER_URL, number, PAGE_SIZE), limiter), number);
+            case BEATLEADER -> parseBeatLeaderPage(
+                    fetchJson(session.client(), String.format(BEATLEADER_URL, number, PAGE_SIZE), limiter), number);
         };
+    }
+
+    /** ScoreSaber difficulty numbers: 1 Easy, 3 Normal, 5 Hard, 7 Expert, 9 Expert+. */
+    private static final Map<Integer, String> SCORESABER_DIFFICULTIES = Map.of(
+            1, "Easy", 3, "Normal", 5, "Hard", 7, "Expert", 9, "ExpertPlus");
+
+    /** "_ExpertPlus_SoloStandard" → ExpertPlus, SoloStandard */
+    private static final Pattern RAW_DIFFICULTY = Pattern.compile("_([A-Za-z]+)_([A-Za-z0-9]+)");
+
+    static Page parseScoreSaberPage(JsonNode root, int number) {
+        List<Entry> entries = new ArrayList<>();
+        for (JsonNode item : root.path("data")) {
+            JsonNode map = item.path("map");
+            JsonNode diff = item.path("difficulty");
+            JsonNode realm = item.path("realm");
+
+            String difficulty = SCORESABER_DIFFICULTIES.getOrDefault(diff.path("difficulty").asInt(-1), "");
+            String mode = text(diff, "gameMode");
+            Matcher raw = RAW_DIFFICULTY.matcher(text(diff, "rawDifficulty"));
+            if (raw.matches()) {
+                if (difficulty.isEmpty()) difficulty = raw.group(1);
+                if (mode.isEmpty()) mode = raw.group(2);
+            }
+            String characteristic = mode.startsWith("Solo") ? mode.substring(4) : mode;
+            double stars = realm.has("stars") ? realm.path("stars").asDouble(0) : item.path("stars").asDouble(0);
+            long rankedAt = parseInstant(realm.has("rankedAt") ? text(realm, "rankedAt") : text(item, "rankedDate"));
+
+            RankedDifficulty rd = new RankedDifficulty(Platform.SCORESABER, characteristic, difficulty, stars,
+                    text(item, "id"), rankedAt);
+            entries.add(new Entry(text(map, "hash"), text(map, "songName"), text(map, "songSubName"),
+                    text(map, "songAuthorName"), text(map, "levelAuthorName"), cleanKey(text(map, "bsid")),
+                    text(map, "coverUrl"), map.path("bpm").asDouble(0), 0, rd));
+        }
+        int totalPages = root.path("metadata").path("totalPages").asInt(0);
+        return new Page(Platform.SCORESABER, number, entries, totalPages);
+    }
+
+    static Page parseBeatLeaderPage(JsonNode root, int number) {
+        List<Entry> entries = new ArrayList<>();
+        for (JsonNode item : root.path("data")) {
+            JsonNode song = item.path("song");
+            JsonNode diff = item.path("difficulty");
+            RankedDifficulty rd = new RankedDifficulty(Platform.BEATLEADER, text(diff, "modeName"),
+                    text(diff, "difficultyName"), diff.path("stars").asDouble(0), text(item, "id"),
+                    diff.path("rankedTime").asLong(0));
+            entries.add(new Entry(text(song, "hash"), text(song, "name"), text(song, "subName"),
+                    text(song, "author"), text(song, "mapper"), cleanKey(text(song, "id")),
+                    text(song, "coverImage"), song.path("bpm").asDouble(0), song.path("duration").asInt(0), rd));
+        }
+        long total = root.path("metadata").path("total").asLong(0);
+        int totalPages = total > 0 ? (int) Math.min(MAX_PAGES, (total + PAGE_SIZE - 1) / PAGE_SIZE) : 0;
+        return new Page(Platform.BEATLEADER, number, entries, totalPages);
+    }
+
+    /** BeatSaver keys are hex. BeatLeader appends "x" for older map versions ("39984xx"): strip those. */
+    private static final Pattern KEY = Pattern.compile("([0-9a-f]{1,8})x*");
+
+    static String cleanKey(String raw) {
+        Matcher m = KEY.matcher(raw.trim().toLowerCase(Locale.ROOT));
+        return m.matches() ? m.group(1) : "";
+    }
+
+    /** ISO-8601 timestamp to epoch seconds; 0 if blank or unparseable. */
+    static long parseInstant(String iso) {
+        if (iso == null || iso.isBlank()) return 0;
+        try {
+            return Instant.parse(iso.trim()).getEpochSecond();
+        } catch (DateTimeParseException e) {
+            return 0;
+        }
     }
 
     // ---------------------------------------------------------------- merging
@@ -247,27 +273,51 @@ public class RankedSongScraper {
     private static final class SongBuilder {
         private final String hash;
         private String name = "";
+        private String subName = "";
         private String artist = "";
         private String mapper = "";
+        private String key = "";
+        private String coverUrl = "";
+        private double bpm;
+        private int duration;
         private final Set<Platform> rankedOn = EnumSet.noneOf(Platform.class);
+        /** platform + mode + difficulty → difficulty; the first one listed wins */
+        private final Map<String, RankedDifficulty> difficulties = new LinkedHashMap<>();
 
         private SongBuilder(String hash) {
             this.hash = hash;
         }
 
         private RankedSong build() {
-            return new RankedSong(hash, name, artist, mapper, Collections.unmodifiableSet(EnumSet.copyOf(rankedOn)));
+            long rankedAt = difficulties.values().stream().mapToLong(RankedDifficulty::rankedAt)
+                    .filter(t -> t > 0).min().orElse(0);
+            return new RankedSong(hash, name, subName, artist, mapper, key, coverUrl, bpm, duration, rankedAt,
+                    rankedOn, List.copyOf(difficulties.values()));
         }
     }
 
-    /** Adds or updates the song; fills in blank fields from whichever platform has them. */
-    private static void merge(Map<String, SongBuilder> songs, Platform platform, Entry e) {
-        if (e.hash().isEmpty()) return;
-        SongBuilder song = songs.computeIfAbsent(e.hash().toLowerCase(Locale.ROOT), SongBuilder::new);
-        song.rankedOn.add(platform);
-        if (song.name.isEmpty()) song.name = e.name();
-        if (song.artist.isEmpty()) song.artist = e.artist();
-        if (song.mapper.isEmpty()) song.mapper = e.mapper();
+    /** Merges per-platform entries into songs, in the given order; blank fields are filled from later entries. */
+    static List<RankedSong> merge(List<Entry> entries) {
+        Map<String, SongBuilder> songs = new LinkedHashMap<>();
+        for (Entry e : entries) {
+            if (e.hash().isEmpty()) continue;
+            SongBuilder song = songs.computeIfAbsent(e.hash().toLowerCase(Locale.ROOT), SongBuilder::new);
+            RankedDifficulty d = e.difficulty();
+            song.rankedOn.add(d.platform());
+            song.difficulties.putIfAbsent(d.platform() + "/" + d.characteristic() + "/" + d.difficulty(), d);
+            if (song.name.isEmpty()) song.name = e.name();
+            if (song.subName.isEmpty()) song.subName = e.subName();
+            if (song.artist.isEmpty()) song.artist = e.artist();
+            if (song.mapper.isEmpty()) song.mapper = e.mapper();
+            if (song.key.isEmpty()) song.key = e.key();
+            if (song.coverUrl.isEmpty()) song.coverUrl = e.coverUrl();
+            if (song.bpm <= 0) song.bpm = e.bpm();
+            if (song.duration <= 0) song.duration = e.duration();
+        }
+        List<RankedSong> result = new ArrayList<>(songs.size());
+        for (SongBuilder song : songs.values()) result.add(song.build());
+        result.sort(Comparator.comparing((RankedSong s) -> s.name().toLowerCase(Locale.ROOT)).thenComparing(RankedSong::hash));
+        return result;
     }
 
     // ---------------------------------------------------------------- waiting for pages
@@ -328,7 +378,7 @@ public class RankedSongScraper {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(REQUEST_DEADLINE) // only covers the response headers; see send()
                 .header("Accept", "application/json")
-                .header("User-Agent", "RankedSongScraper/1.0")
+                .header("User-Agent", "RankedScraper/2.0")
                 .GET()
                 .build();
 

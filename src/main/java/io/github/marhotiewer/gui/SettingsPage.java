@@ -1,0 +1,391 @@
+package io.github.marhotiewer.gui;
+
+import io.github.marhotiewer.AppPaths;
+import io.github.marhotiewer.BeatSaberLocator;
+import io.github.marhotiewer.SongBatchDownloader;
+import io.github.marhotiewer.SongFilter;
+
+import javax.swing.ButtonGroup;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JFileChooser;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JRadioButton;
+import javax.swing.JSlider;
+import javax.swing.JSpinner;
+import javax.swing.JTextField;
+import javax.swing.SpinnerNumberModel;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.function.Consumer;
+
+import static io.github.marhotiewer.gui.Theme.GAP;
+import static io.github.marhotiewer.gui.Theme.MARGIN;
+import static io.github.marhotiewer.gui.Theme.SECTION;
+import static io.github.marhotiewer.gui.Theme.px;
+
+/** Folders, download preferences, sync behaviour, appearance and the app's own data. Changes save at once. */
+@SuppressWarnings("serial") // Swing components are never serialized here
+final class SettingsPage extends Page {
+
+    private final JTextField songsField = new JTextField();
+    private final JTextField playlistsField = new JTextField();
+    private final JLabel playlistsHint = Widgets.small(" ");
+    private final JSlider parallel = new JSlider(1, SongBatchDownloader.MAX_PARALLEL, 4);
+    private final JLabel parallelValue = Widgets.dim("");
+    private final JComboBox<SongFilter.Scope> scope = new JComboBox<>(SongFilter.Scope.values());
+    private final JSpinner minStars = new JSpinner(new SpinnerNumberModel(0.0, 0.0, Settings.NO_MAX_STARS, 0.5));
+    private final JSpinner maxStars = new JSpinner(new SpinnerNumberModel(Settings.NO_MAX_STARS, 0.0, Settings.NO_MAX_STARS, 0.5));
+    private final JLabel downloadSummary = Widgets.small(" ");
+    private final JLabel coverUsage = Widgets.small(" ");
+    private final JButton browseSongs;
+    private final JButton detect;
+
+    SettingsPage(Ctx ctx) {
+        super(ctx);
+        Settings s = ctx.settings();
+
+        browseSongs = Widgets.button("Browse…", Icons.of(Icons.Kind.FOLDER, 16), () -> ctx.frame().chooseSongsFolder());
+        detect = Widgets.button("Find Beat Saber", Icons.of(Icons.Kind.SEARCH, 16), this::detect);
+
+        JPanel column = new Widgets.WidthTrackingPanel(new GridBagLayout());
+        column.setBorder(Theme.pad(4, MARGIN, MARGIN, MARGIN));
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = 0;
+        c.weightx = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.NORTH;
+        c.insets = new Insets(0, 0, px(SECTION), 0);
+        column.add(libraryCard(), c);
+        column.add(downloadsCard(s), c);
+        column.add(syncCard(s), c);
+        column.add(appearanceCard(s), c);
+        column.add(dataCard(), c);
+        c.weighty = 1;
+        c.insets = new Insets(0, 0, 0, 0);
+        column.add(aboutCard(), c);
+
+        add(Widgets.scroll(column), BorderLayout.CENTER);
+
+        ctx.state().addListener(change -> {
+            if (change == AppState.Change.LIBRARY) refreshFolders();
+            if (change == AppState.Change.JOB) {
+                boolean idle = !ctx.state().busy();
+                browseSongs.setEnabled(idle);
+                detect.setEnabled(idle);
+            }
+        });
+        refreshFolders();
+    }
+
+    @Override
+    String title() {
+        return "Settings";
+    }
+
+    @Override
+    String subtitle() {
+        return "Saved automatically";
+    }
+
+    @Override
+    void shown() {
+        coverUsage.setText("Cover cache: " + Format.bytes(ctx.covers().diskUsage()));
+    }
+
+    // ---------------------------------------------------------------- cards
+
+    private JComponent libraryCard() {
+        songsField.setEditable(false);
+        songsField.putClientProperty("JTextField.placeholderText", "Not chosen yet");
+        playlistsField.setEditable(false);
+        playlistsField.putClientProperty("JTextField.placeholderText", "Next to your songs folder");
+        JButton browsePlaylists = Widgets.button("Browse…", Icons.of(Icons.Kind.FOLDER, 16), this::choosePlaylists);
+        JButton autoPlaylists = Widgets.flat("Automatic", null, () -> {
+            ctx.settings().setPlaylistsDir(null);
+            refreshFolders();
+        });
+
+        Form f = new Form();
+        f.row("Songs folder", Widgets.row(GAP, songsField, browseSongs, detect),
+                "Usually Beat Saber_Data/CustomLevels inside your Beat Saber folder.");
+        f.row("Playlists folder", Widgets.row(GAP, playlistsField, browsePlaylists, autoPlaylists), null);
+        f.hint(playlistsHint);
+        return Widgets.card("Library", null, f.panel);
+    }
+
+    private JComponent downloadsCard(Settings s) {
+        parallel.setValue(s.parallel());
+        parallel.setMajorTickSpacing(1);
+        parallel.setSnapToTicks(true);
+        parallel.setPaintTicks(true);
+        parallel.addChangeListener(e -> {
+            parallelValue.setText(parallel.getValue() + " at a time");
+            if (!parallel.getValueIsAdjusting()) s.setParallel(parallel.getValue());
+        });
+        parallelValue.setText(parallel.getValue() + " at a time");
+
+        SongFilter f0 = s.downloadFilter();
+        scope.setSelectedItem(f0.scope());
+        minStars.setValue(f0.minStars());
+        maxStars.setValue(f0.maxStars() == Double.POSITIVE_INFINITY ? Settings.NO_MAX_STARS : f0.maxStars());
+        Runnable save = () -> {
+            double min = ((Number) minStars.getValue()).doubleValue();
+            double max = ((Number) maxStars.getValue()).doubleValue();
+            if (min > max) { // keep the range valid as you type
+                maxStars.setValue(min);
+                max = min;
+            }
+            s.setDownloadFilter((SongFilter.Scope) scope.getSelectedItem(), min, max);
+            updateDownloadSummary();
+            ctx.frame().settingsChanged();
+        };
+        scope.addActionListener(e -> save.run());
+        minStars.addChangeListener(e -> save.run());
+        maxStars.addChangeListener(e -> save.run());
+        for (JSpinner sp : new JSpinner[]{minStars, maxStars}) {
+            ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(4);
+            sp.setMaximumSize(sp.getPreferredSize()); // don't stretch across the row
+        }
+        scope.setMaximumSize(scope.getPreferredSize());
+        updateDownloadSummary();
+
+        Form f = new Form();
+        f.row("Parallel downloads", Widgets.row(SECTION, parallel, parallelValue),
+                "More is faster on a fast connection. BeatSaver handles a few at once easily.");
+        f.row("Download missing maps", Widgets.row(0, scope), "Which maps the Download missing button gets.");
+        f.row("Star rating", Widgets.row(GAP, minStars, Widgets.dim("to"), maxStars, Widgets.dim("★  (20 = no limit)")), null);
+        f.hint(downloadSummary);
+        return Widgets.card("Downloads", null, f.panel);
+    }
+
+    private void updateDownloadSummary() {
+        AppState state = ctx.state();
+        if (!state.hasSongs()) {
+            downloadSummary.setText("Sync once to see how many maps this matches.");
+            return;
+        }
+        SongFilter f = ctx.settings().downloadFilter();
+        long matching = state.songs().stream().filter(f).count();
+        downloadSummary.setText("Matches " + Format.count(matching) + " of " + Format.plural(state.songs().size(), "ranked map", "ranked maps")
+                + (state.libraryScanned() ? " · " + Format.count(state.missing(f).size()) + " missing" : ""));
+    }
+
+    private JComponent syncCard(Settings s) {
+        JCheckBox autoSync = new JCheckBox("Sync the ranked lists at startup when they are more than 12 hours old", s.autoSync());
+        autoSync.addActionListener(e -> s.setAutoSync(autoSync.isSelected()));
+        JCheckBox autoPlaylist = new JCheckBox("Keep an \"All ranked\" playlist up to date in the Playlists folder", s.autoPlaylist());
+        autoPlaylist.addActionListener(e -> {
+            s.setAutoPlaylist(autoPlaylist.isSelected());
+            if (autoPlaylist.isSelected() && ctx.controller().playlistsDir() == null) {
+                ctx.frame().toast(Toast.Kind.WARNING, "No Playlists folder",
+                        "Choose a Playlists folder above; your songs folder is not inside a Beat Saber install.");
+            }
+        });
+        JPanel body = Widgets.column(GAP, autoSync, autoPlaylist,
+                Widgets.small("The playlist is written as \"" + Controller.PLAYLIST_FILE + "\" after every sync and download."));
+        return Widgets.card("Sync", null, body);
+    }
+
+    private JComponent appearanceCard(Settings s) {
+        JRadioButton dark = new JRadioButton("Dark", s.theme() == Settings.Theme.DARK);
+        JRadioButton light = new JRadioButton("Light", s.theme() == Settings.Theme.LIGHT);
+        ButtonGroup g = new ButtonGroup();
+        g.add(dark);
+        g.add(light);
+        dark.addActionListener(e -> App.applyTheme(Settings.Theme.DARK, s.accent()));
+        light.addActionListener(e -> App.applyTheme(Settings.Theme.LIGHT, s.accent()));
+        ctx.frame().onThemeChange(() -> {
+            dark.setSelected(s.theme() == Settings.Theme.DARK);
+            light.setSelected(s.theme() == Settings.Theme.LIGHT);
+        });
+
+        JPanel swatches = Widgets.transparent(null);
+        swatches.setLayout(new javax.swing.BoxLayout(swatches, javax.swing.BoxLayout.X_AXIS));
+        for (Settings.Accent a : Settings.Accent.values()) {
+            if (swatches.getComponentCount() > 0) swatches.add(javax.swing.Box.createHorizontalStrut(px(10)));
+            swatches.add(new Swatch(a, s, accent -> App.applyTheme(s.theme(), accent)));
+        }
+
+        Form f = new Form();
+        f.row("Theme", Widgets.row(SECTION, dark, light), "Ctrl+T switches between them.");
+        f.row("Accent color", swatches, null);
+        return Widgets.card("Appearance", null, f.panel);
+    }
+
+    private JComponent dataCard() {
+        Path dir = AppPaths.dataDir();
+        JTextField path = new JTextField(dir.toString());
+        path.setEditable(false);
+        JButton open = Widgets.button("Open", Icons.of(Icons.Kind.FOLDER, 16), () -> {
+            try {
+                Files.createDirectories(dir);
+                SongActions.openFolder(ctx, dir);
+            } catch (IOException e) {
+                ctx.frame().toast(Toast.Kind.ERROR, "Could not open the folder", e.getMessage());
+            }
+        });
+        JButton clearCovers = Widgets.button("Clear cover cache", null, () -> {
+            try {
+                ctx.covers().clear();
+                shown();
+                ctx.frame().toast(Toast.Kind.SUCCESS, "Cover cache cleared", "Covers download again when needed.");
+            } catch (IOException e) {
+                ctx.frame().toast(Toast.Kind.ERROR, "Could not clear the cover cache", e.getMessage());
+            }
+        });
+        JButton clearHashes = Widgets.button("Rescan from scratch", null, () -> {
+            if (ctx.state().busy()) return;
+            ctx.controller().forgetHashes();
+            ctx.controller().scan();
+        });
+
+        Form f = new Form();
+        f.row("Data folder", Widgets.row(GAP, path, open), "The saved ranked list, the hash cache and cover thumbnails.");
+        f.row("", Widgets.row(GAP, clearCovers, clearHashes, coverUsage), null);
+        return Widgets.card("App data", null, f.panel);
+    }
+
+    private JComponent aboutCard() {
+        JLabel version = Widgets.dim("RankedScraper " + AppPaths.version() + " · Java " + Runtime.version().feature());
+        JButton github = Widgets.flat("Project on GitHub", Icons.of(Icons.Kind.LINK, 14),
+                () -> SongActions.browse(ctx, "https://github.com/marhotiewer/RankedScraper"));
+        JLabel shortcuts = Widgets.small("<html>Shortcuts: Ctrl+1…5 pages · Ctrl+F search · Ctrl+R sync · "
+                + "Ctrl+D download missing · Ctrl+T theme · Esc cancel</html>");
+        return Widgets.card("About", github, Widgets.column(GAP, version, shortcuts));
+    }
+
+    // ---------------------------------------------------------------- actions
+
+    private void refreshFolders() {
+        Path songs = ctx.state().songsDir();
+        songsField.setText(songs == null ? "" : songs.toString());
+        Path chosen = ctx.settings().playlistsDir();
+        playlistsField.setText(chosen == null ? "" : chosen.toString());
+        Path effective = ctx.controller().playlistsDir();
+        playlistsHint.setText(effective == null
+                ? "No Playlists folder: your songs folder is not inside a Beat Saber install. Choose one to use playlists."
+                : (chosen == null ? "Automatic: " : "Playlists are saved to ") + effective);
+        updateDownloadSummary();
+    }
+
+    private void choosePlaylists() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Choose your Playlists folder");
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        Path current = ctx.controller().playlistsDir();
+        if (current != null && Files.isDirectory(current)) chooser.setCurrentDirectory(current.toFile());
+        if (chooser.showOpenDialog(ctx.frame()) == JFileChooser.APPROVE_OPTION) {
+            ctx.settings().setPlaylistsDir(chooser.getSelectedFile().toPath().toAbsolutePath().normalize());
+            refreshFolders();
+        }
+    }
+
+    private void detect() {
+        List<Path> found = BeatSaberLocator.findSongFolders();
+        if (found.isEmpty()) {
+            ctx.frame().toast(Toast.Kind.WARNING, "Beat Saber not found",
+                    "No Steam or Oculus install was found. Choose your CustomLevels folder with Browse.");
+            return;
+        }
+        Path pick = found.getFirst();
+        if (found.size() > 1) {
+            Object choice = javax.swing.JOptionPane.showInputDialog(ctx.frame(), "Several Beat Saber installs were found:",
+                    "Find Beat Saber", javax.swing.JOptionPane.QUESTION_MESSAGE, null, found.toArray(), pick);
+            if (choice == null) return;
+            pick = (Path) choice;
+        }
+        ctx.controller().setSongsDir(pick);
+        ctx.frame().toast(Toast.Kind.SUCCESS, "Beat Saber found", pick.toString());
+    }
+
+    // ---------------------------------------------------------------- form layout
+
+    /** Label column on the left, control and optional hint on the right. */
+    private static final class Form {
+        final JPanel panel = Widgets.transparent(new GridBagLayout());
+        private int row;
+
+        void row(String label, JComponent control, String hint) {
+            GridBagConstraints c = new GridBagConstraints();
+            c.gridy = row++;
+            c.gridx = 0;
+            c.anchor = GridBagConstraints.WEST;
+            c.insets = new Insets(px(6), 0, px(6), px(SECTION + 8));
+            JLabel l = new JLabel(label);
+            l.setPreferredSize(new Dimension(px(170), l.getPreferredSize().height));
+            panel.add(l, c);
+            c.gridx = 1;
+            c.weightx = 1;
+            c.fill = GridBagConstraints.HORIZONTAL;
+            c.insets = new Insets(px(6), 0, px(6), 0);
+            panel.add(control, c);
+            if (hint != null) hint(Widgets.small(hint));
+        }
+
+        void hint(JLabel hint) {
+            GridBagConstraints c = new GridBagConstraints();
+            c.gridy = row++;
+            c.gridx = 1;
+            c.weightx = 1;
+            c.fill = GridBagConstraints.HORIZONTAL;
+            c.insets = new Insets(0, 0, px(4), 0);
+            panel.add(hint, c);
+        }
+    }
+
+    /** A round accent color button; the current one has a ring. */
+    private static final class Swatch extends JComponent {
+        private final Settings.Accent accent;
+        private final Settings settings;
+
+        Swatch(Settings.Accent accent, Settings settings, Consumer<Settings.Accent> onPick) {
+            this.accent = accent;
+            this.settings = settings;
+            Dimension d = new Dimension(px(30), px(30));
+            setPreferredSize(d);
+            setMaximumSize(d);
+            setMinimumSize(d);
+            setToolTipText(accent.label);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    onPick.accept(accent);
+                }
+            });
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = Theme.smooth((Graphics2D) g.create());
+            int d = Math.min(getWidth(), getHeight());
+            boolean current = settings.accent() == accent;
+            if (current) {
+                g2.setColor(new Color(accent.rgb));
+                g2.setStroke(new java.awt.BasicStroke(px(2f)));
+                g2.drawOval(px(1), px(1), d - px(2) - 1, d - px(2) - 1);
+            }
+            int inset = px(5);
+            g2.setColor(new Color(accent.rgb));
+            g2.fillOval(inset, inset, d - 2 * inset, d - 2 * inset);
+            g2.dispose();
+        }
+    }
+}

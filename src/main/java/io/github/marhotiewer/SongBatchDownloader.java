@@ -13,7 +13,8 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Downloads many songs (by hash) using {@link SongDownloader}, {@value #PARALLEL_DOWNLOADS} at a time.
+ * Downloads many songs (by hash) using {@link SongDownloader}, several at a time
+ * ({@value #DEFAULT_PARALLEL} by default, up to {@value #MAX_PARALLEL}).
  *
  * A failing song never stops the batch: every hash ends up as one
  * {@link SongResult}, and the full list is returned in a {@link Summary}.
@@ -26,7 +27,9 @@ import java.util.concurrent.TimeUnit;
  * callbacks. To cancel, interrupt that background thread: downloadAll() then
  * throws InterruptedException (already finished downloads stay on disk).
  *
- * Requires Java 21+. Depends only on {@link SongDownloader}.
+ * For a live byte count and speed, pass a {@link TransferMonitor} and read it from any thread.
+ *
+ * Requires Java 21+. Depends on {@link SongDownloader} and {@link TransferMonitor}.
  */
 public class SongBatchDownloader {
 
@@ -63,16 +66,30 @@ public class SongBatchDownloader {
     }
 
     /** Maps come from a CDN, which handles a few parallel downloads easily. */
-    private static final int PARALLEL_DOWNLOADS = 4;
+    public static final int DEFAULT_PARALLEL = 4;
+    /** More would not be polite to BeatSaver, and rarely helps. */
+    public static final int MAX_PARALLEL = 8;
 
     private final SongDownloader downloader;
+    private final int parallel;
 
     public SongBatchDownloader() {
-        this(new SongDownloader());
+        this(new SongDownloader(), DEFAULT_PARALLEL);
     }
 
-    public SongBatchDownloader(SongDownloader downloader) {
+    /** @param parallel downloads at the same time, clamped to 1..{@value #MAX_PARALLEL} */
+    public SongBatchDownloader(int parallel) {
+        this(new SongDownloader(), parallel);
+    }
+
+    public SongBatchDownloader(SongDownloader downloader, int parallel) {
         this.downloader = downloader;
+        this.parallel = Math.clamp(parallel, 1, MAX_PARALLEL);
+    }
+
+    /** Downloads at the same time. */
+    public int parallel() {
+        return parallel;
     }
 
     /**
@@ -84,6 +101,19 @@ public class SongBatchDownloader {
      */
     public Summary downloadAll(Collection<String> hashes, Path songsRoot,
                                ProgressListener listener) throws InterruptedException {
+        return downloadAll(hashes, songsRoot, listener, null);
+    }
+
+    /**
+     * Downloads every hash into songsRoot (created if missing), reporting bytes to the monitor.
+     *
+     * @param listener optional progress listener, may be null
+     * @param monitor  optional live byte counter, may be null
+     * @return the results in input order
+     * @throws InterruptedException if the calling thread is interrupted (cancel)
+     */
+    public Summary downloadAll(Collection<String> hashes, Path songsRoot, ProgressListener listener,
+                               TransferMonitor monitor) throws InterruptedException {
         ProgressListener progress = listener != null ? listener : (r, done, total) -> { };
         List<String> input = List.copyOf(hashes);
         int total = input.size();
@@ -94,14 +124,20 @@ public class SongBatchDownloader {
         BlockingQueue<Runnable> events = new LinkedBlockingQueue<>();
         int[] completed = {0};
 
-        ExecutorService pool = Executors.newFixedThreadPool(PARALLEL_DOWNLOADS, Thread.ofVirtual().factory());
+        ExecutorService pool = Executors.newFixedThreadPool(parallel, Thread.ofVirtual().factory());
         try {
             for (int i = 0; i < total; i++) {
                 int index = i;
                 String hash = input.get(i);
                 pool.execute(() -> {
                     events.add(() -> notifyStarted(progress, hash, index + 1, total));
-                    SongResult result = downloadOne(hash, songsRoot);
+                    if (monitor != null) monitor.started(hash);
+                    SongResult result;
+                    try {
+                        result = downloadOne(hash, songsRoot, monitor);
+                    } finally {
+                        if (monitor != null) monitor.finished(hash);
+                    }
                     events.add(() -> {
                         results[index] = result;
                         notifyFinished(progress, result, ++completed[0], total);
@@ -122,9 +158,11 @@ public class SongBatchDownloader {
     }
 
     /** Never throws: every outcome, even an unexpected error, becomes a result. */
-    private SongResult downloadOne(String hash, Path songsRoot) {
+    private SongResult downloadOne(String hash, Path songsRoot, TransferMonitor monitor) {
         try {
-            Path folder = downloader.download(hash, songsRoot);
+            SongDownloader.ByteProgress bytes = monitor == null ? null
+                    : (received, total) -> monitor.progress(hash, received, total);
+            Path folder = downloader.download(hash, songsRoot, bytes);
             return new SongResult(hash, Status.DOWNLOADED, folder, null);
         } catch (FileNotFoundException e) {
             return new SongResult(hash, Status.NOT_FOUND, null, e.getMessage());

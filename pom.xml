@@ -6,12 +6,14 @@
 
     <groupId>io.github.marhotiewer</groupId>
     <artifactId>RankedScraper</artifactId>
-    <version>1.0-SNAPSHOT</version>
+    <version>2.0.0</version>
+    <name>RankedScraper</name>
 
     <properties>
         <!-- the code only needs Java 21, so friends on any Java 21+ can run the jar -->
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <junit.version>6.1.3</junit.version>
     </properties>
 
     <dependencies>
@@ -25,10 +27,32 @@
             <artifactId>flatlaf</artifactId>
             <version>3.8</version>
         </dependency>
+        <!-- the Inter typeface, so the GUI looks the same on Windows, macOS and Linux -->
+        <dependency>
+            <groupId>com.formdev</groupId>
+            <artifactId>flatlaf-fonts-inter</artifactId>
+            <version>4.1</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.6.1</version>
+                <configuration>
+                    <!-- the tests never open a window -->
+                    <argLine>-Djava.awt.headless=true</argLine>
+                </configuration>
+            </plugin>
             <!-- `mvn package` builds target/RankedScraper.jar: one runnable jar including all dependencies -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -49,6 +73,8 @@
                                     <manifestEntries>
                                         <!-- FlatLaf loads a small native library (e.g. for the dark Windows title bar) -->
                                         <Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>
+                                        <Implementation-Title>RankedScraper</Implementation-Title>
+                                        <Implementation-Version>${project.version}</Implementation-Version>
                                     </manifestEntries>
                                 </transformer>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
@@ -67,6 +93,14 @@
                                 </filter>
                                 <!-- Every dependency ships the same Apache 2.0 LICENSE: keep FlatLaf's copy only.
                                      jackson-core's NOTICE contains everything the other Jackson NOTICEs say: keep only that one. -->
+                                <!-- the Inter font jar ships the same Apache LICENSE as FlatLaf (its own font license,
+                                     com/formdev/flatlaf/fonts/inter/LICENSE.txt, is kept) -->
+                                <filter>
+                                    <artifact>com.formdev:flatlaf-fonts-inter</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/LICENSE</exclude>
+                                    </excludes>
+                                </filter>
                                 <filter>
                                     <artifact>com.fasterxml.jackson.core:jackson-core</artifact>
                                     <excludes>

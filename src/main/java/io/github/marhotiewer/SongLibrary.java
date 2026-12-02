@@ -29,14 +29,20 @@ import java.util.concurrent.Executors;
  * if (!library.contains(hash)) { ... download it ... }
  * </pre>
  *
+ * <p>Pass a {@link HashCache} to skip folders that have not changed since the last scan.
+ * Folders that hold a song already found in an earlier folder are listed in {@link #duplicates()}.
+ *
  * <p>Folders are hashed in parallel (one thread per CPU core, up to {@value #MAX_THREADS}); the
  * result does not depend on timing. Instances are immutable snapshots: scan again to see changes
- * on disk. Requires Java 21+, depends only on {@link BeatmapHasher}.
+ * on disk. Requires Java 21+, depends on {@link BeatmapHasher} and {@link HashCache}.
  */
 public final class SongLibrary {
 
     /** A folder that could not be hashed, with the reason why. */
     public record UnreadableFolder(Path folder, String reason) { }
+
+    /** A folder holding the same song as an earlier folder (in name order). */
+    public record DuplicateFolder(Path folder, String hash, Path original) { }
 
     /**
      * Receives progress while scanning. Callbacks run on the thread that called scan();
@@ -56,11 +62,14 @@ public final class SongLibrary {
     private final Path root;
     private final Map<String, Path> foldersByHash;
     private final List<UnreadableFolder> unreadable;
+    private final List<DuplicateFolder> duplicates;
 
-    private SongLibrary(Path root, Map<String, Path> foldersByHash, List<UnreadableFolder> unreadable) {
+    private SongLibrary(Path root, Map<String, Path> foldersByHash, List<UnreadableFolder> unreadable,
+                        List<DuplicateFolder> duplicates) {
         this.root = root;
         this.foldersByHash = Collections.unmodifiableMap(foldersByHash);
         this.unreadable = List.copyOf(unreadable);
+        this.duplicates = List.copyOf(duplicates);
     }
 
     /**
@@ -72,13 +81,24 @@ public final class SongLibrary {
      */
     public static SongLibrary scan(Path songsRoot, ProgressListener listener)
             throws IOException, InterruptedException {
+        return scan(songsRoot, listener, null);
+    }
+
+    /**
+     * Like {@link #scan(Path, ProgressListener)}, reusing and updating cached hashes.
+     *
+     * @param cache optional, may be null; the caller saves it afterwards if wanted
+     */
+    public static SongLibrary scan(Path songsRoot, ProgressListener listener, HashCache cache)
+            throws IOException, InterruptedException {
         ProgressListener progress = listener != null ? listener : (f, done, total) -> { };
         Path root = songsRoot.toAbsolutePath().normalize();
         Map<String, Path> foldersByHash = new LinkedHashMap<>();
         List<UnreadableFolder> unreadable = new ArrayList<>();
+        List<DuplicateFolder> duplicates = new ArrayList<>();
 
         if (!Files.isDirectory(root)) {
-            return new SongLibrary(root, foldersByHash, unreadable);
+            return new SongLibrary(root, foldersByHash, unreadable, duplicates);
         }
 
         List<Path> folders = listSongFolders(root);
@@ -90,7 +110,7 @@ public final class SongLibrary {
             ExecutorCompletionService<Hashed> hashing = new ExecutorCompletionService<>(pool);
             for (int i = 0; i < folders.size(); i++) {
                 int index = i;
-                hashing.submit(() -> hashFolder(index, folders.get(index)));
+                hashing.submit(() -> hashFolder(index, folders.get(index), cache));
             }
             // progress is reported here, on the calling thread, as each folder finishes
             for (int scanned = 1; scanned <= folders.size(); scanned++) {
@@ -105,13 +125,14 @@ public final class SongLibrary {
         // build the index in folder order, so "first copy wins" on duplicates is deterministic
         for (Hashed result : results) {
             Path folder = folders.get(result.index());
-            if (result.hash() != null) {
-                foldersByHash.putIfAbsent(result.hash(), folder);
-            } else {
+            if (result.hash() == null) {
                 unreadable.add(new UnreadableFolder(folder, result.error()));
+            } else {
+                Path original = foldersByHash.putIfAbsent(result.hash(), folder);
+                if (original != null) duplicates.add(new DuplicateFolder(folder, result.hash(), original));
             }
         }
-        return new SongLibrary(root, foldersByHash, unreadable);
+        return new SongLibrary(root, foldersByHash, unreadable, duplicates);
     }
 
     /** The scanned songs folder (absolute). */
@@ -144,9 +165,31 @@ public final class SongLibrary {
         return unreadable;
     }
 
-    private static Hashed hashFolder(int index, Path folder) {
+    /** Extra copies of songs that are already installed in another folder. */
+    public List<DuplicateFolder> duplicates() {
+        return duplicates;
+    }
+
+    /** Every installed song: hash (lowercase) → its folder. */
+    public Map<String, Path> foldersByHash() {
+        return foldersByHash;
+    }
+
+    private static Hashed hashFolder(int index, Path folder, HashCache cache) {
         try {
-            return new Hashed(index, BeatmapHasher.hash(folder), null);
+            String fingerprint = null;
+            if (cache != null) {
+                try {
+                    fingerprint = HashCache.fingerprint(folder);
+                    String cached = cache.get(folder, fingerprint);
+                    if (cached != null) return new Hashed(index, cached, null);
+                } catch (IOException e) {
+                    fingerprint = null; // hash it the normal way; it reports any real problem
+                }
+            }
+            String hash = BeatmapHasher.hash(folder);
+            if (cache != null && fingerprint != null) cache.put(folder, fingerprint, hash);
+            return new Hashed(index, hash, null);
         } catch (IOException | RuntimeException | StackOverflowError e) { // one bad folder never stops the scan
             return new Hashed(index, null, e.getMessage() != null ? e.getMessage() : e.toString());
         }

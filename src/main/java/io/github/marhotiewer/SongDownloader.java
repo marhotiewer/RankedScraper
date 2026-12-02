@@ -24,8 +24,11 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Flow;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -45,6 +48,7 @@ import java.util.zip.ZipInputStream;
  * fails, the new folder is removed again.
  *
  * One instance can download several maps at the same time from different threads.
+ * An optional {@link ByteProgress} receives the bytes received so far, e.g. for a speed display.
  * Requires Java 17+, no external dependencies.
  *
  * <pre>
@@ -52,6 +56,19 @@ import java.util.zip.ZipInputStream;
  * </pre>
  */
 public class SongDownloader {
+
+    /**
+     * Receives download progress. Called from an HTTP client thread, often many times a second:
+     * keep it cheap and thread-safe (e.g. update an atomic counter that the UI polls).
+     */
+    @FunctionalInterface
+    public interface ByteProgress {
+        /**
+         * @param received bytes received so far for this attempt (restarts from 0 when a download is retried)
+         * @param total    the full size, or -1 if the server did not say
+         */
+        void onBytes(long received, long total);
+    }
 
     private static final String URL_TEMPLATE = "https://r2cdn.beatsaver.com/%s.zip";
     private static final Pattern HASH_PATTERN = Pattern.compile("[0-9a-f]{40}");
@@ -99,12 +116,22 @@ public class SongDownloader {
      * @throws IOException           on any other download or extraction failure
      */
     public Path download(String hash, Path songsRoot) throws IOException, InterruptedException {
+        return download(hash, songsRoot, null);
+    }
+
+    /**
+     * Downloads and extracts the map, reporting the bytes received.
+     *
+     * @param progress optional, may be null; see {@link ByteProgress} for its thread
+     * @see #download(String, Path)
+     */
+    public Path download(String hash, Path songsRoot, ByteProgress progress) throws IOException, InterruptedException {
         String normalizedHash = hash == null ? "" : hash.trim().toLowerCase(Locale.ROOT);
         if (!HASH_PATTERN.matcher(normalizedHash).matches()) {
             throw new IllegalArgumentException("Not a valid 40-character hex hash: " + hash);
         }
 
-        HttpResponse<byte[]> response = fetch(String.format(URL_TEMPLATE, normalizedHash));
+        HttpResponse<byte[]> response = fetch(String.format(URL_TEMPLATE, normalizedHash), progress);
 
         String folderName = response.headers().firstValue("Content-Disposition")
                 .flatMap(SongDownloader::filenameFromContentDisposition)
@@ -176,10 +203,10 @@ public class SongDownloader {
 
     // ---------------------------------------------------------------- download
 
-    private HttpResponse<byte[]> fetch(String url) throws IOException, InterruptedException {
+    private HttpResponse<byte[]> fetch(String url, ByteProgress progress) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(60))
-                .header("User-Agent", "SongDownloader/1.0")
+                .header("User-Agent", "RankedScraper/2.0")
                 .GET()
                 .build();
 
@@ -189,8 +216,10 @@ public class SongDownloader {
 
             HttpResponse<byte[]> response = null;
             try {
-                response = send(request);
+                response = send(request, progress);
             } catch (IOException e) {
+                TooLargeException tooLarge = tooLarge(e);
+                if (tooLarge != null) throw tooLarge; // retrying would download it all again
                 lastError = e; // timeouts, resets, TLS hiccups: all worth retrying
             }
 
@@ -221,8 +250,12 @@ public class SongDownloader {
     }
 
     /** Sends with a deadline for the whole download, so a connection that stalls mid-body cannot hang forever. */
-    private static HttpResponse<byte[]> send(HttpRequest request) throws IOException, InterruptedException {
-        CompletableFuture<HttpResponse<byte[]>> future = CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+    private static HttpResponse<byte[]> send(HttpRequest request, ByteProgress progress)
+            throws IOException, InterruptedException {
+        HttpResponse.BodyHandler<byte[]> handler = info -> info.statusCode() == 200
+                ? new CountingSubscriber(info.headers().firstValueAsLong("Content-Length").orElse(-1), progress)
+                : HttpResponse.BodySubscribers.ofByteArray();
+        CompletableFuture<HttpResponse<byte[]>> future = CLIENT.sendAsync(request, handler);
         try {
             return future.get(DOWNLOAD_DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
@@ -235,6 +268,88 @@ public class SongDownloader {
             if (e.getCause() instanceof IOException io) throw io;
             throw new IOException(e.getCause());
         }
+    }
+
+    /**
+     * Collects the body like {@code BodySubscribers.ofByteArray()}, while counting the bytes for the
+     * progress listener and stopping as soon as the download exceeds the size cap, instead of
+     * holding hundreds of megabytes in memory first. Reactive-streams calls are serialized, so the
+     * counter needs no locking.
+     */
+    private static final class CountingSubscriber implements HttpResponse.BodySubscriber<byte[]> {
+        private final HttpResponse.BodySubscriber<byte[]> delegate = HttpResponse.BodySubscribers.ofByteArray();
+        private final long total;
+        private final ByteProgress progress;
+        private Flow.Subscription subscription;
+        private long received;
+        private boolean failed;
+
+        CountingSubscriber(long total, ByteProgress progress) {
+            this.total = total;
+            this.progress = progress;
+        }
+
+        @Override
+        public CompletionStage<byte[]> getBody() {
+            return delegate.getBody();
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription s) {
+            subscription = s;
+            delegate.onSubscribe(s);
+            report();
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            if (failed) return;
+            for (ByteBuffer b : buffers) received += b.remaining();
+            if (received > MAX_DOWNLOAD_BYTES) {
+                failed = true;
+                subscription.cancel();
+                delegate.onError(new TooLargeException(received));
+                return;
+            }
+            delegate.onNext(buffers);
+            report();
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            if (!failed) delegate.onError(t);
+        }
+
+        @Override
+        public void onComplete() {
+            if (!failed) delegate.onComplete();
+        }
+
+        private void report() {
+            if (progress == null) return;
+            try {
+                progress.onBytes(received, total);
+            } catch (RuntimeException ignored) {
+                // a misbehaving listener must never break the download
+            }
+        }
+    }
+
+    /** The download exceeded {@link #MAX_DOWNLOAD_BYTES}; retrying would not help. */
+    private static final class TooLargeException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        TooLargeException(long bytes) {
+            super("Download too large: more than " + bytes + " bytes (limit " + MAX_DOWNLOAD_BYTES + ")");
+        }
+    }
+
+    /** The TooLargeException somewhere in the cause chain, or null. */
+    private static TooLargeException tooLarge(Throwable t) {
+        for (Throwable c = t; c != null; c = c.getCause() == c ? null : c.getCause()) {
+            if (c instanceof TooLargeException e) return e;
+        }
+        return null;
     }
 
     private static long parseRetryAfterMs(String value) {

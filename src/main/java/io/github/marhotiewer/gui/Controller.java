@@ -1,0 +1,409 @@
+package io.github.marhotiewer.gui;
+
+import io.github.marhotiewer.AppPaths;
+import io.github.marhotiewer.BeatSaberLocator;
+import io.github.marhotiewer.HashCache;
+import io.github.marhotiewer.Platform;
+import io.github.marhotiewer.PlaylistWriter;
+import io.github.marhotiewer.RankedListCache;
+import io.github.marhotiewer.RankedSong;
+import io.github.marhotiewer.RankedSongScraper;
+import io.github.marhotiewer.SongBatchDownloader;
+import io.github.marhotiewer.SongBatchDownloader.SongResult;
+import io.github.marhotiewer.SongLibrary;
+import io.github.marhotiewer.TransferMonitor;
+
+import javax.swing.SwingUtilities;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Runs the long work on one background thread, one job at a time: syncing the ranked lists,
+ * scanning the songs folder and downloading. Public methods are called on the Swing thread;
+ * all results flow back into {@link AppState} on the Swing thread.
+ */
+final class Controller {
+
+    /** Shows a short notification. */
+    @FunctionalInterface
+    interface Notifier {
+        void notify(Toast.Kind kind, String title, String message);
+    }
+
+    /** Work that runs on the background thread. */
+    @FunctionalInterface
+    private interface Work {
+        void run() throws IOException, InterruptedException;
+    }
+
+    private static final Duration STALE_AFTER = Duration.ofHours(12);
+    static final String PLAYLIST_FILE = "RankedScraper - All ranked.bplist";
+
+    private final AppState state;
+    private final Settings settings;
+    private final ActivityLog log;
+    private final Notifier notifier;
+    private final HashCache hashCache = HashCache.load(AppPaths.hashCacheFile());
+
+    private Thread worker; // only touched on the Swing thread
+
+    Controller(AppState state, Settings settings, ActivityLog log, Notifier notifier) {
+        this.state = state;
+        this.settings = settings;
+        this.log = log;
+        this.notifier = notifier;
+    }
+
+    // ---------------------------------------------------------------- commands (Swing thread)
+
+    /** On startup: show the saved list, scan the folder, and sync if wanted. */
+    void start() {
+        Path dir = settings.songsDir();
+        if (dir != null && Files.isDirectory(dir)) {
+            state.setSongsDir(dir);
+        } else if (dir != null) {
+            // e.g. an external drive that is not plugged in: don't scan (everything would look missing)
+            log.warn("Your songs folder was not found: " + dir);
+            notifier.notify(Toast.Kind.WARNING, "Songs folder not found",
+                    dir + " is not available. Connect the drive or choose the folder again.");
+        } else {
+            List<Path> found = BeatSaberLocator.findSongFolders();
+            if (!found.isEmpty()) {
+                state.setSongsDir(found.getFirst());
+                settings.setSongsDir(found.getFirst());
+                log.info("Found Beat Saber at " + found.getFirst());
+            }
+        }
+        run("Loading", () -> {
+            Optional<RankedListCache.Snapshot> cached = RankedListCache.load(AppPaths.rankedListFile());
+            cached.ifPresent(s -> ui(() -> {
+                state.setSongs(s.songs(), s.fetchedAt());
+                log.info("Loaded the ranked list from " + Format.ago(s.fetchedAt()) + ": "
+                        + Format.plural(s.songs().size(), "map", "maps"));
+            }));
+            if (onUi(state::songsDir) != null) scanNow();
+            boolean stale = cached.isEmpty() || cached.get().fetchedAt().plus(STALE_AFTER).isBefore(Instant.now());
+            if (settings.autoSync() && stale) syncNow();
+        });
+    }
+
+    boolean busy() {
+        return worker != null;
+    }
+
+    void cancel() {
+        if (worker != null) {
+            worker.interrupt();
+            Job.update(state, "Cancelling…", "", 0, 0);
+        }
+    }
+
+    /** Waits briefly for the job to stop, so downloads can remove half-written folders. */
+    void shutdown() {
+        Thread running = worker;
+        if (running == null) return;
+        running.interrupt();
+        try {
+            running.join(5000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    void sync() {
+        run("Syncing", this::syncNow);
+    }
+
+    void scan() {
+        if (state.songsDir() == null) return;
+        run("Scanning", this::scanNow);
+    }
+
+    /** Sync (if the list is stale or missing), scan, then download everything missing. */
+    void updateEverything() {
+        run("Updating", () -> {
+            boolean stale = state.fetchedAt() == null || state.fetchedAt().plus(STALE_AFTER).isBefore(Instant.now());
+            if (stale || !state.hasSongs()) syncNow();
+            else scanNow();
+            List<RankedSong> missing = onUi(() -> state.missing(settings.downloadFilter()));
+            if (missing.isEmpty()) {
+                ui(() -> notifier.notify(Toast.Kind.SUCCESS, "You're up to date", "Every ranked map you want is installed."));
+                return;
+            }
+            downloadNow(missing);
+        });
+    }
+
+    void downloadMissing() {
+        List<RankedSong> missing = state.missing(settings.downloadFilter());
+        if (!missing.isEmpty()) download(missing);
+    }
+
+    void download(Collection<RankedSong> songs) {
+        List<RankedSong> list = songs.stream().filter(s -> !state.isInstalled(s)).distinct().toList();
+        if (list.isEmpty() || state.songsDir() == null) return;
+        run("Downloading", () -> downloadNow(list));
+    }
+
+    void retryFailed() {
+        download(state.failed());
+    }
+
+    /** Uses this songs folder from now on and scans it. */
+    void setSongsDir(Path dir) {
+        if (dir == null || dir.equals(state.songsDir())) return;
+        settings.setSongsDir(dir);
+        state.setSongsDir(dir);
+        log.info("Songs folder: " + dir);
+        if (!busy()) scan();
+    }
+
+    /** The Playlists folder: the user's choice, or the one next to the songs folder. */
+    Path playlistsDir() {
+        Path chosen = settings.playlistsDir();
+        return chosen != null ? chosen : BeatSaberLocator.playlistsDirFor(state.songsDir());
+    }
+
+    void forgetHashes() {
+        hashCache.clear();
+        try {
+            hashCache.save();
+        } catch (IOException e) {
+            log.warn("Could not save the hash cache: " + e.getMessage());
+        }
+    }
+
+    // ---------------------------------------------------------------- job runner
+
+    private void run(String title, Work work) {
+        if (worker != null) return;
+        Job.update(state, title, "", 0, 0);
+        worker = new Thread(() -> {
+            try {
+                work.run();
+            } catch (InterruptedException e) {
+                ui(() -> {
+                    log.warn(title + " cancelled");
+                    notifier.notify(Toast.Kind.INFO, "Cancelled", title + " was cancelled.");
+                });
+            } catch (IOException | RuntimeException e) {
+                String message = describe(e);
+                ui(() -> {
+                    log.error(title + " failed: " + message);
+                    notifier.notify(Toast.Kind.ERROR, title + " failed", message);
+                });
+            } finally {
+                ui(() -> {
+                    worker = null;
+                    state.setJob(null);
+                });
+            }
+        }, "ranked-scraper-" + title.toLowerCase());
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    // ---------------------------------------------------------------- the work (background thread)
+
+    private void syncNow() throws IOException, InterruptedException {
+        Job.post(state, "Syncing ranked lists", "Contacting ScoreSaber and BeatLeader", 0, 0);
+        List<RankedSong> songs = new RankedSongScraper().scrape(new RankedSongScraper.ProgressListener() {
+            @Override
+            public void onProgress(int done, int total) {
+                Job.post(state, "Syncing ranked lists", "Page " + done + " of " + total, done, total);
+            }
+
+            @Override
+            public void onRateLimited(Platform platform, int secondsLeft) {
+                Job.post(state, "Syncing ranked lists",
+                        platform.displayName() + " asked to slow down · continuing in " + secondsLeft + " s", -1, -1);
+            }
+        });
+        Instant now = Instant.now();
+        try {
+            RankedListCache.save(AppPaths.rankedListFile(), new RankedListCache.Snapshot(now, songs));
+        } catch (IOException e) {
+            ui(() -> log.warn("Could not save the ranked list: " + e.getMessage()));
+        }
+        long both = songs.stream().filter(RankedSong::isRankedOnBoth).count();
+        ui(() -> {
+            int before = state.songs().size();
+            state.setSongs(songs, now);
+            log.success("Synced " + Format.plural(songs.size(), "ranked map", "ranked maps") + " (" + Format.count(both)
+                    + " on both platforms)" + (before > 0 && songs.size() != before
+                    ? ", " + signed(songs.size() - before) + " since the last sync" : ""));
+        });
+        if (onUi(state::songsDir) != null) scanNow();
+        writeAutoPlaylist();
+    }
+
+    private void scanNow() throws IOException, InterruptedException {
+        Path dir = onUi(state::songsDir);
+        if (dir == null) return;
+        if (!Files.isDirectory(dir)) {
+            ui(() -> log.warn("The songs folder does not exist (yet): " + dir));
+        }
+        Job.post(state, "Scanning your songs", dir.toString(), 0, 0);
+        SongLibrary library = SongLibrary.scan(dir, (folder, done, total) ->
+                Job.post(state, "Scanning your songs", Format.count(done) + " of " + Format.count(total) + " folders", done, total),
+                hashCache);
+        try {
+            hashCache.save();
+        } catch (IOException e) {
+            ui(() -> log.warn("Could not save the hash cache: " + e.getMessage()));
+        }
+        ui(() -> {
+            state.setLibrary(library);
+            log.info("Scanned " + Format.plural(library.size(), "song", "songs") + " in " + dir.getFileName());
+            if (!library.unreadable().isEmpty()) {
+                log.warn(Format.plural(library.unreadable().size(), "folder", "folders") + " could not be read");
+                for (SongLibrary.UnreadableFolder f : library.unreadable()) {
+                    log.warn("  " + f.folder().getFileName() + ": " + f.reason());
+                }
+            }
+            if (!library.duplicates().isEmpty()) {
+                log.warn(Format.plural(library.duplicates().size(), "duplicate folder", "duplicate folders") + " found");
+            }
+        });
+    }
+
+    private void downloadNow(List<RankedSong> songs) throws InterruptedException {
+        Path dir = onUi(state::songsDir);
+        if (dir == null) return;
+        Map<String, RankedSong> byHash = new LinkedHashMap<>();
+        for (RankedSong s : songs) byHash.put(s.hash(), s);
+        List<String> hashes = new ArrayList<>(byHash.keySet());
+        int total = hashes.size();
+
+        TransferMonitor monitor = new TransferMonitor();
+        int parallel = onUi(settings::parallel);
+        ui(() -> {
+            state.beginBatch(List.copyOf(byHash.values()), monitor);
+            log.info("Downloading " + Format.plural(total, "map", "maps") + ", " + parallel + " at a time");
+        });
+        Job.post(state, "Downloading", "0 of " + Format.count(total), 0, total);
+
+        SongBatchDownloader.Summary summary;
+        try {
+            summary = new SongBatchDownloader(parallel).downloadAll(hashes, dir, new SongBatchDownloader.ProgressListener() {
+                @Override
+                public void onSongStarted(String hash, int index, int count) {
+                    ui(() -> state.markDownloading(hash));
+                }
+
+                @Override
+                public void onSongFinished(SongResult r, int completed, int count) {
+                    RankedSong song = byHash.get(r.hash());
+                    Job.post(state, "Downloading", Format.count(completed) + " of " + Format.count(count), completed, count);
+                    ui(() -> {
+                        switch (r.status()) {
+                            case DOWNLOADED -> {
+                                state.recordResult(song, AppState.Status.INSTALLED, r.folder(), null);
+                                log.success("Downloaded " + song.displayName());
+                            }
+                            case NOT_FOUND -> {
+                                state.recordResult(song, AppState.Status.NOT_FOUND, null, "BeatSaver no longer hosts this map");
+                                log.warn("Not on BeatSaver: " + song.displayName() + " (" + song.hash() + ")");
+                            }
+                            case FAILED -> {
+                                state.recordResult(song, AppState.Status.FAILED, null, r.error());
+                                log.error("Failed: " + song.displayName() + ": " + r.error());
+                            }
+                        }
+                    });
+                }
+            }, monitor);
+        } finally {
+            long bytes = monitor.totalBytes();
+            ui(() -> {
+                state.endBatch();
+                if (bytes > 0) log.info("Transferred " + Format.bytes(bytes));
+            });
+        }
+
+        long ok = summary.count(SongBatchDownloader.Status.DOWNLOADED);
+        long notFound = summary.count(SongBatchDownloader.Status.NOT_FOUND);
+        long failed = summary.count(SongBatchDownloader.Status.FAILED);
+        ui(() -> {
+            String text = Format.plural(ok, "map", "maps") + " downloaded"
+                    + (notFound > 0 ? ", " + Format.count(notFound) + " not on BeatSaver" : "")
+                    + (failed > 0 ? ", " + Format.count(failed) + " failed" : "");
+            if (failed > 0) notifier.notify(Toast.Kind.WARNING, "Downloads finished with problems", text);
+            else notifier.notify(Toast.Kind.SUCCESS, "Downloads finished", text);
+        });
+        writeAutoPlaylist();
+    }
+
+    /** Keeps "All ranked" in the Playlists folder up to date, if the user wants that. */
+    private void writeAutoPlaylist() throws InterruptedException {
+        if (!onUi(settings::autoPlaylist)) return;
+        Path dir = onUi(this::playlistsDir);
+        List<RankedSong> songs = onUi(state::songs);
+        if (dir == null || songs.isEmpty()) return;
+        try {
+            Files.createDirectories(dir);
+            PlaylistWriter.write(dir.resolve(PLAYLIST_FILE), "All ranked", "Every ranked ScoreSaber and BeatLeader map. "
+                    + "Kept up to date by RankedScraper.", songs, EnumSet.allOf(Platform.class));
+            ui(() -> log.info("Updated the playlist " + dir.resolve(PLAYLIST_FILE)));
+        } catch (IOException e) {
+            ui(() -> log.warn("Could not write the playlist: " + e.getMessage()));
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static String signed(int n) {
+        return (n > 0 ? "+" : "") + n;
+    }
+
+    static String describe(Throwable e) {
+        Throwable root = e;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        String message = e.getMessage() != null ? e.getMessage() : e.toString();
+        return root == e ? message : message + " (" + root.getClass().getSimpleName()
+                + (root.getMessage() != null ? ": " + root.getMessage() : "") + ")";
+    }
+
+    private static void ui(Runnable r) {
+        SwingUtilities.invokeLater(r);
+    }
+
+    /** Reads a value on the Swing thread from the background thread. */
+    private static <T> T onUi(java.util.function.Supplier<T> supplier) throws InterruptedException {
+        if (SwingUtilities.isEventDispatchThread()) return supplier.get();
+        Object[] box = new Object[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> box[0] = supplier.get());
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw new IllegalStateException(e.getCause());
+        }
+        @SuppressWarnings("unchecked") T value = (T) box[0];
+        return value;
+    }
+
+    /** Job progress updates; a detail-only update (done = -1) keeps the current numbers. */
+    private static final class Job {
+        static void post(AppState state, String title, String detail, int done, int total) {
+            ui(() -> update(state, title, detail, done, total));
+        }
+
+        static void update(AppState state, String title, String detail, int done, int total) {
+            AppState.Job current = state.job();
+            if (done < 0 && current != null) {
+                state.setJob(new AppState.Job(title, detail, current.done(), current.total()));
+            } else {
+                state.setJob(new AppState.Job(title, detail, Math.max(0, done), Math.max(0, total)));
+            }
+        }
+    }
+}
