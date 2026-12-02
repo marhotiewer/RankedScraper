@@ -72,6 +72,11 @@ Needs Java 21 or newer ([get Java](https://adoptium.net/temurin/releases/?versio
 
 Double-click `RankedScraper.jar`, or run `java -jar RankedScraper.jar`.
 
+If double-clicking shows a message that a newer Java is needed (or, with older versions of the app,
+a console window flashes and nothing happens), Windows opens jar files with an old Java. Install
+[Java 21](https://adoptium.net/temurin/releases/?version=21) with its *Associate .jar* option, or
+right-click the jar, choose *Open with* and pick `javaw.exe` in your Java 21's `bin` folder.
+
 1. The app looks for your Beat Saber install. If it doesn't find it, click the folder at the
    bottom left and choose `Beat Saber_Data/CustomLevels`.
 2. Press **Sync** to fetch the ranked lists (about half a minute), or **Update all** to sync
