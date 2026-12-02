@@ -46,36 +46,29 @@
 
     <build>
         <plugins>
-            <!-- Everything is Java 21, except Launcher: it is compiled for Java 8 so that an old Java (often the
-                 one Windows uses for double-clicked jars) can run it and explain that Java 21 is needed,
-                 instead of failing silently. -->
+            <!-- Everything is Java 21, except Launcher (src/launcher/java): it is compiled for Java 8 so that an old
+                 Java (often the one Windows uses for double-clicked jars) can run it and explain that Java 21 is
+                 needed, instead of failing silently. It is compiled by Ant's javac rather than a second
+                 maven-compiler-plugin execution, because IntelliJ applies the release of any compiler execution
+                 to the whole module, which would make it compile the app for Java 8. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-compiler-plugin</artifactId>
-                <version>3.13.0</version>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
                 <executions>
                     <execution>
-                        <id>default-compile</id>
-                        <configuration>
-                            <excludes>
-                                <exclude>io/github/marhotiewer/Launcher.java</exclude>
-                            </excludes>
-                        </configuration>
-                    </execution>
-                    <execution>
                         <id>launcher-for-old-java</id>
-                        <phase>compile</phase>
+                        <phase>process-classes</phase>
                         <goals>
-                            <goal>compile</goal>
+                            <goal>run</goal>
                         </goals>
                         <configuration>
-                            <release>8</release>
-                            <includes>
-                                <include>io/github/marhotiewer/Launcher.java</include>
-                            </includes>
-                            <compilerArgs>
-                                <arg>-Xlint:-options</arg> <!-- no "release 8 is obsolete" warning: it is on purpose -->
-                            </compilerArgs>
+                            <target>
+                                <javac srcdir="${project.basedir}/src/launcher/java" destdir="${project.build.outputDirectory}"
+                                       release="8" encoding="UTF-8" debug="true" includeantruntime="false">
+                                    <compilerarg value="-Xlint:-options"/> <!-- "release 8 is obsolete": on purpose -->
+                                </javac>
+                            </target>
                         </configuration>
                     </execution>
                 </executions>
