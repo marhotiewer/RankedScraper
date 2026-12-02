@@ -28,7 +28,7 @@ public final class App {
 
     /** Sets up the look and shows the main window. Safe to call from any thread. */
     public static void open() {
-        if (!nativeAccessEnabled()) {
+        if (skipNativeLibrary(Runtime.version().feature(), nativeAccessEnabled())) {
             // Without native access, FlatLaf loading its native library makes Java print a warning.
             // Skip it instead: everything still works, only the dark Windows title bar is lost.
             System.setProperty(FlatSystemProperties.USE_NATIVE_LIBRARY, "false");
@@ -119,10 +119,19 @@ public final class App {
     }
 
     /**
-     * Whether this code may call native code without a warning: true when started with
-     * --enable-native-access=ALL-UNNAMED or from the jar (its manifest enables it).
-     * Uses reflection because Module.isNativeAccessEnabled() only exists on Java 22+;
-     * older versions have no such restriction.
+     * Whether to keep FlatLaf from loading its native library (which gives the dark Windows title
+     * bar). Only Java 24 and newer warn about loading native code without native access; older
+     * versions load it silently, even though they report native access as disabled (Java 21 has no
+     * way to enable it from the jar's manifest).
+     */
+    static boolean skipNativeLibrary(int javaVersion, boolean nativeAccessEnabled) {
+        return javaVersion >= 24 && !nativeAccessEnabled;
+    }
+
+    /**
+     * Whether native access is enabled: true when started with --enable-native-access=ALL-UNNAMED
+     * or, on Java 22+, from the jar (its manifest enables it). Uses reflection because
+     * Module.isNativeAccessEnabled() is not a regular API before Java 22.
      */
     private static boolean nativeAccessEnabled() {
         try {
