@@ -41,6 +41,8 @@ public class Main {
 
             Which maps:
               -p, --platform <p>      any (default), ss, bl, both, ss-only or bl-only
+                                      (ss: ranked on ScoreSaber, also when ranked on BeatLeader too;
+                                       ss-only: ranked on ScoreSaber but not on BeatLeader)
                   --min-stars <n>     only maps with a ranked difficulty of at least n stars
                   --max-stars <n>     only maps with a ranked difficulty of at most n stars
               -s, --search <text>     only maps whose name, artist, mapper or key contain the words

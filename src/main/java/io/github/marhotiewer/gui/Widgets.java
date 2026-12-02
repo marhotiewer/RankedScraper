@@ -171,9 +171,26 @@ final class Widgets {
         return p;
     }
 
-    /** A vertical scroll pane without a border, for a page's content. */
+    /**
+     * A vertical scroll pane without a border, for a page's content. While the scrollbar shows, the
+     * content's right padding shrinks by the scrollbar's width, so the scrollbar sits in the margin
+     * and the content's right edge stays exactly where it is on pages that don't scroll.
+     */
     static JScrollPane scroll(JComponent content) {
-        JScrollPane sp = new JScrollPane(content);
+        java.awt.Insets base = content.getBorder() != null ? content.getBorder().getBorderInsets(content) : new java.awt.Insets(0, 0, 0, 0);
+        JScrollPane sp = new JScrollPane(content) {
+            @Override
+            public void doLayout() {
+                super.doLayout();
+                javax.swing.JScrollBar bar = getVerticalScrollBar();
+                int right = bar.isVisible() ? Math.max(0, base.right - bar.getWidth()) : base.right;
+                java.awt.Insets now = content.getBorder() != null ? content.getBorder().getBorderInsets(content) : null;
+                if (now == null || now.right != right) {
+                    content.setBorder(new javax.swing.border.EmptyBorder(base.top, base.left, base.bottom, right));
+                    content.revalidate();
+                }
+            }
+        };
         sp.setBorder(BorderFactory.createEmptyBorder());
         sp.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         sp.getVerticalScrollBar().setUnitIncrement(px(24));
@@ -317,6 +334,150 @@ final class Widgets {
 
         static int width(String text, FontMetrics fm) {
             return fm.stringWidth(text) + px(18);
+        }
+    }
+
+    // ---------------------------------------------------------------- segmented control
+
+    /**
+     * One rounded control split into equal-height segments, exactly one selected (like the sidebar's
+     * Light / Dark switch). Same height, corners and border colors as a button, so it sits flush in a
+     * row of buttons and fields. Click a segment to select it.
+     */
+    static final class Segmented extends JComponent {
+        private final String[] labels;
+        private final int minSegment;
+        private final java.util.function.IntConsumer onSelect;
+        private int selected;
+        private int hover = -1;
+
+        /** @param minSegment minimum segment width in unscaled pixels, so short labels get equal segments */
+        Segmented(String[] labels, int selected, int minSegment, java.util.function.IntConsumer onSelect) {
+            this.labels = labels.clone();
+            this.selected = selected;
+            this.minSegment = minSegment;
+            this.onSelect = onSelect;
+            setFont(Theme.font(Font.PLAIN, 0));
+            setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+            java.awt.event.MouseAdapter mouse = new java.awt.event.MouseAdapter() {
+                @Override
+                public void mousePressed(java.awt.event.MouseEvent e) {
+                    int i = segmentAt(e.getX());
+                    if (i >= 0 && i != Segmented.this.selected) {
+                        setSelected(i);
+                        Segmented.this.onSelect.accept(i);
+                    }
+                }
+
+                @Override
+                public void mouseMoved(java.awt.event.MouseEvent e) {
+                    int i = segmentAt(e.getX());
+                    if (i != hover) {
+                        hover = i;
+                        repaint();
+                    }
+                }
+
+                @Override
+                public void mouseExited(java.awt.event.MouseEvent e) {
+                    hover = -1;
+                    repaint();
+                }
+            };
+            addMouseListener(mouse);
+            addMouseMotionListener(mouse);
+        }
+
+        /** Selects a segment without notifying the listener. */
+        void setSelected(int i) {
+            selected = i;
+            repaint();
+        }
+
+        int selected() {
+            return selected;
+        }
+
+        private int segmentWidth(FontMetrics fm, int i) {
+            return Math.max(px(minSegment), fm.stringWidth(labels[i]) + px(24));
+        }
+
+        /** Segment edges in pixels: edges[i]..edges[i + 1] is segment i; the last one ends at the width. */
+        private int[] edges() {
+            FontMetrics fm = getFontMetrics(Theme.font(Font.BOLD, 0)); // bold is the widest state
+            int[] edges = new int[labels.length + 1];
+            int natural = 0;
+            for (int i = 0; i < labels.length; i++) natural += segmentWidth(fm, i);
+            int x = 0;
+            for (int i = 0; i < labels.length; i++) {
+                edges[i] = x;
+                x += (int) Math.round((double) segmentWidth(fm, i) * getWidth() / Math.max(1, natural));
+            }
+            edges[labels.length] = getWidth();
+            return edges;
+        }
+
+        private int segmentAt(int x) {
+            int[] e = edges();
+            for (int i = 0; i < labels.length; i++) if (x >= e[i] && x < e[i + 1]) return i;
+            return -1;
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            FontMetrics fm = getFontMetrics(Theme.font(Font.BOLD, 0));
+            int w = 0;
+            for (int i = 0; i < labels.length; i++) w += segmentWidth(fm, i);
+            return new Dimension(w, new JButton("X").getPreferredSize().height); // a button's height
+        }
+
+        @Override
+        public Dimension getMaximumSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public Dimension getMinimumSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        protected void paintComponent(java.awt.Graphics g) {
+            Graphics2D g2 = Theme.smooth((Graphics2D) g.create());
+            int w = getWidth();
+            int h = getHeight();
+            int arc = javax.swing.UIManager.getInt("Button.arc");
+            Color fill = javax.swing.UIManager.getColor("Button.background");
+            Color line = javax.swing.UIManager.getColor("Button.borderColor");
+            if (fill == null) fill = Theme.card();
+            if (line == null) line = Theme.border();
+            g2.setColor(fill);
+            g2.fillRoundRect(0, 0, w, h, arc, arc);
+
+            int[] e = edges();
+            int inset = px(2);
+            for (int i = 0; i < labels.length; i++) {
+                int x = e[i];
+                int sw = e[i + 1] - e[i];
+                if (i == selected || i == hover) {
+                    g2.setColor(i == selected ? withAlpha(Theme.accent(), Theme.isDark() ? 70 : 45) : Theme.cardHover());
+                    g2.fillRoundRect(x + inset, inset, sw - 2 * inset, h - 2 * inset, arc - inset, arc - inset);
+                } else if (i > 0 && i - 1 != selected && i - 1 != hover) {
+                    g2.setColor(line); // divider between two plain segments
+                    g2.fillRect(x, h / 4, Math.max(1, px(1)), h / 2);
+                }
+                boolean on = i == selected;
+                g2.setFont(Theme.font(on ? Font.BOLD : Font.PLAIN, 0));
+                g2.setColor(on ? (Theme.isDark() ? Color.WHITE : Theme.mix(Theme.accent(), Color.BLACK, 0.35)) : Theme.text());
+                Theme.drawCentered(g2, labels[i], x, 0, sw, h);
+            }
+            g2.setColor(line);
+            g2.drawRoundRect(0, 0, w - 1, h - 1, arc, arc);
+            g2.dispose();
+        }
+
+        private static Color withAlpha(Color c, int a) {
+            return Theme.withAlpha(c, a);
         }
     }
 

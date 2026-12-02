@@ -20,7 +20,6 @@ import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
 import javax.swing.JTable;
 import javax.swing.JTextField;
-import javax.swing.JToggleButton;
 import javax.swing.ListSelectionModel;
 import javax.swing.RowSorter;
 import javax.swing.SortOrder;
@@ -91,7 +90,7 @@ final class BrowsePage extends Page {
     private final JComboBox<SongFilter.Scope> scope = new JComboBox<>(SongFilter.Scope.values());
     private final JSpinner minStars = new JSpinner(new SpinnerNumberModel(0.0, 0.0, Settings.NO_MAX_STARS, 0.5));
     private final JSpinner maxStars = new JSpinner(new SpinnerNumberModel(Settings.NO_MAX_STARS, 0.0, Settings.NO_MAX_STARS, 0.5));
-    private final JToggleButton[] statusButtons = new JToggleButton[StatusFilter.values().length];
+    private Widgets.Segmented statusSegments;
     private StatusFilter statusFilter = StatusFilter.ALL;
 
     private final JLabel countLabel = Widgets.dim("");
@@ -183,25 +182,11 @@ final class BrowsePage extends Page {
             @Override public void changedUpdate(DocumentEvent e) { refilter.restart(); }
         });
 
-        // segmented status filter
-        JPanel segments = Widgets.transparent(null);
-        segments.setLayout(new javax.swing.BoxLayout(segments, javax.swing.BoxLayout.X_AXIS));
-        javax.swing.ButtonGroup group = new javax.swing.ButtonGroup();
-        String[] labels = {"All", "Missing", "Installed", "Problems"};
-        for (StatusFilter f : StatusFilter.values()) {
-            JToggleButton b = new JToggleButton(labels[f.ordinal()], f == StatusFilter.ALL);
-            b.putClientProperty("JButton.buttonType", "segmented");
-            b.putClientProperty("JButton.segmentPosition",
-                    f.ordinal() == 0 ? "first" : f.ordinal() == labels.length - 1 ? "last" : "middle");
-            b.setFocusable(false);
-            b.addActionListener(e -> {
-                statusFilter = f;
-                applyFilter();
-            });
-            group.add(b);
-            segments.add(b);
-            statusButtons[f.ordinal()] = b;
-        }
+        // status filter as one segmented control
+        statusSegments = new Widgets.Segmented(new String[]{"All", "Missing", "Installed", "Problems"}, 0, 0, i -> {
+            statusFilter = StatusFilter.values()[i];
+            applyFilter();
+        });
 
         scope.addActionListener(e -> applyFilter());
         scope.setFocusable(false);
@@ -210,10 +195,10 @@ final class BrowsePage extends Page {
             ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(3);
         }
         maxStars.setToolTipText("20 means no upper limit");
-        JButton reset = Widgets.flat("Reset", null, this::resetFilters);
+        JButton reset = Widgets.button("Reset", null, this::resetFilters); // bordered, so its edge lines up with the table
 
         JPanel stars = Widgets.row(6, Widgets.dim("★"), minStars, Widgets.dim("to"), maxStars);
-        JPanel right = Widgets.row(GAP, segments, scope, stars, reset);
+        JPanel right = Widgets.row(GAP, statusSegments, scope, stars, reset);
 
         JPanel bar = Widgets.transparent(new BorderLayout(px(Theme.SECTION), 0));
         bar.add(search, BorderLayout.CENTER);
@@ -226,7 +211,9 @@ final class BrowsePage extends Page {
         scope.setSelectedItem(SongFilter.Scope.ANY);
         minStars.setValue(0.0);
         maxStars.setValue(Settings.NO_MAX_STARS);
-        statusButtons[0].doClick();
+        statusSegments.setSelected(0);
+        statusFilter = StatusFilter.ALL;
+        applyFilter();
     }
 
     private SongFilter currentFilter() {

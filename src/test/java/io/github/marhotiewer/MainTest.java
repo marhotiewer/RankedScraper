@@ -73,7 +73,7 @@ class MainTest {
     void formatting() {
         assertEquals("999 B", Main.formatBytes(999));
         assertEquals("1.5 MB", Main.formatBytes(1024 * 1024 * 3 / 2));
-        assertEquals("ScoreSaber, 8.00–∞ ★. Made by RankedScraper.",
+        assertEquals("Ranked on ScoreSaber, 8.00–∞ ★. Made by RankedScraper.",
                 Main.playlistDescription(new SongFilter("", SongFilter.Scope.SCORESABER, 8, Double.POSITIVE_INFINITY)));
         assertEquals(java.util.EnumSet.of(Platform.BEATLEADER), Main.platformsOf(SongFilter.Scope.BEATLEADER_ONLY));
     }

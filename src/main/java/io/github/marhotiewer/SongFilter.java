@@ -19,12 +19,12 @@ public record SongFilter(String query, Scope scope, double minStars, double maxS
 
     /** Which platform a song must be ranked on. */
     public enum Scope {
-        ANY("Ranked anywhere"),
-        SCORESABER("ScoreSaber"),
-        BEATLEADER("BeatLeader"),
+        ANY("Any platform"),
+        SCORESABER("Ranked on ScoreSaber"),
+        BEATLEADER("Ranked on BeatLeader"),
         BOTH("Ranked on both"),
-        SCORESABER_ONLY("ScoreSaber only"),
-        BEATLEADER_ONLY("BeatLeader only");
+        SCORESABER_ONLY("Only on ScoreSaber"),
+        BEATLEADER_ONLY("Only on BeatLeader");
 
         private final String label;
 

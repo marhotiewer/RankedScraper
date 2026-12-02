@@ -105,6 +105,14 @@ final class MainFrame extends JFrame {
         for (int i = 0; i < pages.size(); i++) pageHost.add(pages.get(i), String.valueOf(i));
 
         setContentPane(buildContent());
+        // nothing has keyboard focus at start, so no button shows a focus ring until you press Tab
+        getContentPane().setFocusable(true);
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowOpened(WindowEvent e) {
+                getContentPane().requestFocusInWindow();
+            }
+        });
 
         state.addListener(change -> {
             refreshStatus();

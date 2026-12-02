@@ -87,7 +87,7 @@ java -jar RankedScraper.jar -d "D:/Beat Saber/Beat Saber_Data/CustomLevels"
 |-------------------------|----------------------------------------------------------------------|
 | `-d`, `--dir <folder>`  | songs folder (default: the Beat Saber install found on this PC)      |
 | `--detect`              | list the Beat Saber songs folders found, then exit                   |
-| `-p`, `--platform <p>`  | `any` (default), `ss`, `bl`, `both`, `ss-only` or `bl-only`          |
+| `-p`, `--platform <p>`  | `any` (default), `ss`, `bl`, `both`, `ss-only` or `bl-only` (`ss` includes maps ranked on both; `ss-only` leaves those out) |
 | `--min-stars <n>`       | only maps with a ranked difficulty of at least n stars               |
 | `--max-stars <n>`       | only maps with a ranked difficulty of at most n stars                |
 | `-s`, `--search <text>` | only maps whose name, artist, mapper or key contain the words        |

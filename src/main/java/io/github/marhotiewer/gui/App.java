@@ -85,6 +85,12 @@ public final class App {
         UIManager.put("ScrollBar.thumbArc", 999);
         UIManager.put("ScrollBar.thumbInsets", new Insets(2, 2, 2, 2));
         UIManager.put("ScrollBar.track", new javax.swing.plaf.ColorUIResource(Theme.card()));
+        // Focus rings are drawn inside controls instead of around them. An outer ring needs invisible
+        // margin around every field and button, which would put their visible edges a few pixels
+        // inside the edges of cards and labels; this way everything lines up exactly.
+        UIManager.put("Component.focusWidth", 0);
+        UIManager.put("Component.innerFocusWidth", 1);
+        UIManager.put("Button.innerFocusWidth", 1);
         UIManager.put("Button.arc", px(10));
         UIManager.put("Component.arc", px(10));
         UIManager.put("TextComponent.arc", px(10));

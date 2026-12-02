@@ -13,7 +13,6 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
-import javax.swing.JSlider;
 import javax.swing.JSpinner;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
@@ -46,7 +45,6 @@ final class SettingsPage extends Page {
     private final JTextField songsField = new JTextField();
     private final JTextField playlistsField = new JTextField();
     private final JLabel playlistsHint = Widgets.small(" ");
-    private final JSlider parallel = new JSlider(1, SongBatchDownloader.MAX_PARALLEL, 4);
     private final JLabel parallelValue = Widgets.dim("");
     private final JComboBox<SongFilter.Scope> scope = new JComboBox<>(SongFilter.Scope.values());
     private final JSpinner minStars = new JSpinner(new SpinnerNumberModel(0.0, 0.0, Settings.NO_MAX_STARS, 0.5));
@@ -111,12 +109,15 @@ final class SettingsPage extends Page {
     // ---------------------------------------------------------------- cards
 
     private JComponent libraryCard() {
+        // fixed column counts: a long path must not widen the field, or the form squeezes its label column
+        songsField.setColumns(10);
+        playlistsField.setColumns(10);
         songsField.setEditable(false);
         songsField.putClientProperty("JTextField.placeholderText", "Not chosen yet");
         playlistsField.setEditable(false);
         playlistsField.putClientProperty("JTextField.placeholderText", "Next to your songs folder");
         JButton browsePlaylists = Widgets.button("Browse…", Icons.of(Icons.Kind.FOLDER, 16), this::choosePlaylists);
-        JButton autoPlaylists = Widgets.flat("Automatic", null, () -> {
+        JButton autoPlaylists = Widgets.button("Automatic", null, () -> {
             ctx.settings().setPlaylistsDir(null);
             refreshFolders();
         });
@@ -130,15 +131,14 @@ final class SettingsPage extends Page {
     }
 
     private JComponent downloadsCard(Settings s) {
-        parallel.setValue(s.parallel());
-        parallel.setMajorTickSpacing(1);
-        parallel.setSnapToTicks(true);
-        parallel.setPaintTicks(true);
-        parallel.addChangeListener(e -> {
-            parallelValue.setText(parallel.getValue() + " at a time");
-            if (!parallel.getValueIsAdjusting()) s.setParallel(parallel.getValue());
+        // 1..8 as one segmented row (a slider would inset its track by half the thumb width)
+        String[] counts = new String[SongBatchDownloader.MAX_PARALLEL];
+        for (int n = 1; n <= counts.length; n++) counts[n - 1] = String.valueOf(n);
+        Widgets.Segmented parallel = new Widgets.Segmented(counts, s.parallel() - 1, 36, i -> {
+            s.setParallel(i + 1);
+            parallelValue.setText((i + 1) + " at a time");
         });
-        parallelValue.setText(parallel.getValue() + " at a time");
+        parallelValue.setText(s.parallel() + " at a time");
 
         SongFilter f0 = s.downloadFilter();
         scope.setSelectedItem(f0.scope());
@@ -168,7 +168,7 @@ final class SettingsPage extends Page {
         Form f = new Form();
         f.row("Parallel downloads", Widgets.row(SECTION, parallel, parallelValue),
                 "More is faster on a fast connection. BeatSaver handles a few at once easily.");
-        f.row("Download missing maps", Widgets.row(0, scope), "Which maps the Download missing button gets.");
+        f.row("Download missing maps", Widgets.row(0, scope), "\u201cRanked on\u201d includes maps ranked on both platforms, \u201cOnly on\u201d leaves those out.");
         f.row("Star rating", Widgets.row(GAP, minStars, Widgets.dim("to"), maxStars, Widgets.dim("★  (20 = no limit)")), null);
         f.hint(downloadSummary);
         return Widgets.card("Downloads", null, f.panel);
@@ -187,9 +187,9 @@ final class SettingsPage extends Page {
     }
 
     private JComponent syncCard(Settings s) {
-        JCheckBox autoSync = new JCheckBox("Sync the ranked lists at startup when they are more than 12 hours old", s.autoSync());
+        JCheckBox autoSync = flush(new JCheckBox("Sync the ranked lists at startup when they are more than 12 hours old", s.autoSync()));
         autoSync.addActionListener(e -> s.setAutoSync(autoSync.isSelected()));
-        JCheckBox autoPlaylist = new JCheckBox("Keep an \"All ranked\" playlist up to date in the Playlists folder", s.autoPlaylist());
+        JCheckBox autoPlaylist = flush(new JCheckBox("Keep an \"All ranked\" playlist up to date in the Playlists folder", s.autoPlaylist()));
         autoPlaylist.addActionListener(e -> {
             s.setAutoPlaylist(autoPlaylist.isSelected());
             if (autoPlaylist.isSelected() && ctx.controller().playlistsDir() == null) {
@@ -203,8 +203,8 @@ final class SettingsPage extends Page {
     }
 
     private JComponent appearanceCard(Settings s) {
-        JRadioButton dark = new JRadioButton("Dark", s.theme() == Settings.Theme.DARK);
-        JRadioButton light = new JRadioButton("Light", s.theme() == Settings.Theme.LIGHT);
+        JRadioButton dark = flush(new JRadioButton("Dark", s.theme() == Settings.Theme.DARK));
+        JRadioButton light = flush(new JRadioButton("Light", s.theme() == Settings.Theme.LIGHT));
         ButtonGroup g = new ButtonGroup();
         g.add(dark);
         g.add(light);
@@ -230,7 +230,7 @@ final class SettingsPage extends Page {
 
     private JComponent dataCard() {
         Path dir = AppPaths.dataDir();
-        JTextField path = new JTextField(dir.toString());
+        JTextField path = new JTextField(dir.toString(), 10);
         path.setEditable(false);
         JButton open = Widgets.button("Open", Icons.of(Icons.Kind.FOLDER, 16), () -> {
             try {
@@ -308,6 +308,12 @@ final class SettingsPage extends Page {
         ctx.frame().toast(Toast.Kind.SUCCESS, "Beat Saber found", pick.toString());
     }
 
+    /** No margin around a check box or radio button, so its box lines up with the text above it. */
+    private static <T extends javax.swing.AbstractButton> T flush(T b) {
+        b.setMargin(new java.awt.Insets(0, 0, 0, 0));
+        return b;
+    }
+
     // ---------------------------------------------------------------- form layout
 
     /** Label column on the left, control and optional hint on the right. */
@@ -322,7 +328,9 @@ final class SettingsPage extends Page {
             c.anchor = GridBagConstraints.WEST;
             c.insets = new Insets(px(6), 0, px(6), px(SECTION + 8));
             JLabel l = new JLabel(label);
-            l.setPreferredSize(new Dimension(px(170), l.getPreferredSize().height));
+            Dimension size = new Dimension(px(170), l.getPreferredSize().height); // same label column in every card
+            l.setPreferredSize(size);
+            l.setMinimumSize(size);
             panel.add(l, c);
             c.gridx = 1;
             c.weightx = 1;
@@ -370,10 +378,11 @@ final class SettingsPage extends Page {
             Graphics2D g2 = Theme.smooth((Graphics2D) g.create());
             int d = Math.min(getWidth(), getHeight());
             boolean current = settings.accent() == accent;
-            if (current) {
+            if (current) { // the ring's outer edge touches the component's edge, like other controls
+                float stroke = px(2f);
                 g2.setColor(new Color(accent.rgb));
-                g2.setStroke(new java.awt.BasicStroke(px(2f)));
-                g2.drawOval(px(1), px(1), d - px(2) - 1, d - px(2) - 1);
+                g2.setStroke(new java.awt.BasicStroke(stroke));
+                g2.draw(new java.awt.geom.Ellipse2D.Float(stroke / 2, stroke / 2, d - stroke, d - stroke));
             }
             int inset = px(5);
             g2.setColor(new Color(accent.rgb));

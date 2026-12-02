@@ -73,44 +73,13 @@ final class OverviewPage extends Page {
         heroSecondary = Widgets.button("Sync now", Icons.of(Icons.Kind.SYNC, 16), () -> ctx.controller().sync());
         libraryDetails = Widgets.flat("Details", null, this::showLibraryProblems);
 
-        JPanel grid = new Widgets.WidthTrackingPanel(new GridBagLayout());
+        ColumnsLayout columns = new ColumnsLayout(3, px(SECTION));
+        JPanel grid = new Widgets.WidthTrackingPanel(columns);
         grid.setBorder(Theme.pad(4, Theme.MARGIN, Theme.MARGIN, Theme.MARGIN));
-        GridBagConstraints c = new GridBagConstraints();
-        c.fill = GridBagConstraints.BOTH;
-        c.insets = new Insets(0, 0, px(SECTION), px(SECTION));
-        c.weightx = 1;
-
-        c.gridx = 0;
-        c.gridy = 0;
-        c.gridwidth = 2;
-        grid.add(equalWidth(hero(), 2), c);
-        c.gridx = 2;
-        c.gridwidth = 1;
-        c.insets = new Insets(0, 0, px(SECTION), 0);
-        grid.add(equalWidth(libraryCard(), 1), c);
-
-        c.gridy = 1;
-        c.gridx = 0;
-        c.insets = new Insets(0, 0, px(SECTION), px(SECTION));
-        grid.add(equalWidth(scoreSaber, 1), c);
-        c.gridx = 1;
-        grid.add(equalWidth(beatLeader, 1), c);
-        c.gridx = 2;
-        c.insets = new Insets(0, 0, px(SECTION), 0);
-        grid.add(equalWidth(legendCard(), 1), c);
-
-        c.gridy = 2;
-        c.gridx = 0;
-        c.gridwidth = 3;
-        grid.add(Widgets.card("Ranked maps by star rating", chartLegend(), chart), c);
-
-        c.gridy = 3;
-        c.insets = new Insets(0, 0, 0, 0);
-        grid.add(Widgets.card("Recently ranked", null, recent), c);
-
-        c.gridy = 4;
-        c.weighty = 1;
-        grid.add(Widgets.transparent(null), c);
+        columns.row(grid, 2, hero(), 1, libraryCard());
+        columns.row(grid, 1, scoreSaber, 1, beatLeader, 1, legendCard());
+        columns.row(grid, 3, Widgets.card("Ranked maps by star rating", chartLegend(), chart));
+        columns.row(grid, 3, Widgets.card("Recently ranked", null, recent));
 
         add(Widgets.scroll(grid), BorderLayout.CENTER);
 
@@ -329,32 +298,95 @@ final class OverviewPage extends Page {
                 javax.swing.JOptionPane.WARNING_MESSAGE);
     }
 
-    /**
-     * GridBag shares extra space by weight on top of each cell's preferred width, so cards with
-     * longer text would get wider columns. Giving every card the same preferred width per column
-     * it spans keeps the three columns exactly equal, whatever they show.
-     */
-    private static JComponent equalWidth(JComponent card, int columns) {
-        JPanel wrap = new JPanel(new BorderLayout()) {
-            @Override
-            public Dimension getPreferredSize() {
-                return new Dimension(px(200) * columns, super.getPreferredSize().height);
-            }
-
-            @Override
-            public Dimension getMinimumSize() {
-                return new Dimension(px(200) * columns, super.getMinimumSize().height);
-            }
-        };
-        wrap.setOpaque(false);
-        wrap.add(card, BorderLayout.CENTER);
-        return wrap;
-    }
-
     private static String joinNonEmpty(String a, String b) {
         if (a.isEmpty()) return b;
         if (b.isEmpty()) return a;
         return a + " · " + b;
+    }
+
+    // ---------------------------------------------------------------- layout
+
+    /**
+     * Rows of cards on an exact column grid: every column is equally wide (the last takes the
+     * leftover pixel), cards spanning several columns include the gaps between them, and each row
+     * is as tall as its tallest card. Unlike GridBagLayout it never shifts the grid to centre
+     * rounding leftovers, so the edges line up with the rest of the window to the pixel.
+     */
+    private static final class ColumnsLayout implements java.awt.LayoutManager {
+        private final int columns;
+        private final int gap;
+        private final java.util.List<java.util.List<Object[]>> rows = new java.util.ArrayList<>(); // {component, span}
+
+        ColumnsLayout(int columns, int gap) {
+            this.columns = columns;
+            this.gap = gap;
+        }
+
+        /** Adds a row: span, component, span, component, ... (spans add up to the column count). */
+        void row(JPanel parent, Object... spanAndComponent) {
+            java.util.List<Object[]> row = new java.util.ArrayList<>();
+            for (int i = 0; i < spanAndComponent.length; i += 2) {
+                JComponent c = (JComponent) spanAndComponent[i + 1];
+                row.add(new Object[]{c, spanAndComponent[i]});
+                parent.add(c);
+            }
+            rows.add(row);
+        }
+
+        @Override
+        public void addLayoutComponent(String name, java.awt.Component comp) {
+        }
+
+        @Override
+        public void removeLayoutComponent(java.awt.Component comp) {
+        }
+
+        @Override
+        public Dimension preferredLayoutSize(java.awt.Container parent) {
+            Insets in = parent.getInsets();
+            int h = 0;
+            int w = 0;
+            for (java.util.List<Object[]> row : rows) {
+                int rowH = 0;
+                int rowW = 0;
+                for (Object[] cell : row) {
+                    Dimension d = ((JComponent) cell[0]).getPreferredSize();
+                    rowH = Math.max(rowH, d.height);
+                    rowW += d.width;
+                }
+                h += rowH;
+                w = Math.max(w, rowW + gap * (row.size() - 1));
+            }
+            h += gap * Math.max(0, rows.size() - 1);
+            return new Dimension(Math.min(w, px(600)) + in.left + in.right, h + in.top + in.bottom);
+        }
+
+        @Override
+        public Dimension minimumLayoutSize(java.awt.Container parent) {
+            return preferredLayoutSize(parent);
+        }
+
+        @Override
+        public void layoutContainer(java.awt.Container parent) {
+            Insets in = parent.getInsets();
+            int width = parent.getWidth() - in.left - in.right;
+            int colW = (width - gap * (columns - 1)) / columns;
+            int y = in.top;
+            for (java.util.List<Object[]> row : rows) {
+                int rowH = 0;
+                for (Object[] cell : row) rowH = Math.max(rowH, ((JComponent) cell[0]).getPreferredSize().height);
+                int col = 0;
+                for (Object[] cell : row) {
+                    int span = (Integer) cell[1];
+                    int x = in.left + col * (colW + gap);
+                    col += span;
+                    // the cell ending at the last column takes any leftover pixels, so the right edge is exact
+                    int right = col == columns ? in.left + width : in.left + col * (colW + gap) - gap;
+                    ((JComponent) cell[0]).setBounds(x, y, right - x, rowH);
+                }
+                y += rowH + gap;
+            }
+        }
     }
 
     // ---------------------------------------------------------------- components
