@@ -126,6 +126,9 @@ public final class MainWindow extends JFrame {
         dim(counterLabel);
         showIdle("Choose your songs folder and press Download.");
 
+        // The list is for the mouse only (click, right-click, double-click). Not focusable, so Tab
+        // moves between the path field, Browse and Download, and no focus ring appears around it.
+        songList.setFocusable(false);
         songList.setCellRenderer(new SongCellRenderer());
         songList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         songList.addMouseListener(new SongListMouseHandler());
