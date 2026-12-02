@@ -13,9 +13,11 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.Comparator;
 import java.util.Locale;
@@ -32,7 +34,10 @@ import java.util.zip.ZipInputStream;
  * {@code <songsRoot>/<folder name from the response>/}.
  *
  * The zip is downloaded and unpacked entirely in memory; only the extracted
- * files are written to disk. Requires Java 11+, no external dependencies.
+ * files are written to disk. Extraction happens in a hidden temp folder that is
+ * moved into place when complete, and an existing folder is never overwritten:
+ * if the name is taken, a short hash suffix is added. Requires Java 11+, no
+ * external dependencies.
  *
  * <pre>
  * Path folder = new SongDownloader().download("0123...40 hex chars", Path.of("D:/songs"));
@@ -47,6 +52,8 @@ public class SongDownloader {
     private static final long MAX_DOWNLOAD_BYTES = 200L * 1024 * 1024;   // compressed size cap
     private static final long MAX_EXTRACTED_BYTES = 1024L * 1024 * 1024; // zip-bomb guard
     private static final int MAX_FOLDER_NAME_LENGTH = 150;               // keeps Windows paths sane
+    /** Temp folders start with a dot so {@link SongLibrary} and most tools ignore them. */
+    private static final String TEMP_PREFIX = ".download-";
 
     private static final Set<String> WINDOWS_RESERVED = Set.of(
             "CON", "PRN", "AUX", "NUL",
@@ -92,20 +99,49 @@ public class SongDownloader {
                 .filter(name -> !name.isEmpty())
                 .orElse(normalizedHash); // header missing or unusable: fall back to the hash
 
-        Path target = songsRoot.resolve(folderName).toAbsolutePath().normalize();
-        boolean existedBefore = Files.exists(target);
+        Path root = songsRoot.toAbsolutePath().normalize();
+        Files.createDirectories(root);
 
+        // Extract into a hidden temp folder first and move it into place only once complete,
+        // so a crash or cancel never leaves a half-extracted song that looks installed.
+        Path temp = root.resolve(TEMP_PREFIX + normalizedHash);
+        deleteRecursivelyQuietly(temp); // leftover from an earlier, aborted run
         try {
-            Files.createDirectories(target);
-            int files = extract(response.body(), target);
+            Files.createDirectories(temp);
+            int files = extract(response.body(), temp);
             if (files == 0) {
                 throw new IOException("Downloaded zip contained no files: " + normalizedHash);
             }
-        } catch (IOException | RuntimeException e) {
-            if (!existedBefore) deleteRecursivelyQuietly(target); // don't leave half-extracted folders
-            throw e;
+            Path target = freeFolder(root, folderName, normalizedHash);
+            move(temp, target);
+            return target;
+        } finally {
+            deleteRecursivelyQuietly(temp); // no-op after a successful move
         }
-        return target;
+    }
+
+    /**
+     * Picks a folder name that does not exist yet. An existing folder with the same name holds
+     * a different map or map version, so it is never merged into or overwritten.
+     */
+    private static Path freeFolder(Path root, String folderName, String hash) throws IOException {
+        Path candidate = root.resolve(folderName);
+        if (!Files.exists(candidate)) return candidate;
+
+        String withHash = folderName + " (" + hash.substring(0, 8) + ")";
+        for (int i = 1; i <= 100; i++) {
+            candidate = root.resolve(i == 1 ? withHash : withHash + " " + i);
+            if (!Files.exists(candidate)) return candidate;
+        }
+        throw new IOException("No free folder name for " + folderName + " in " + root);
+    }
+
+    private static void move(Path from, Path to) throws IOException {
+        try {
+            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(from, to);
+        }
     }
 
     // ---------------------------------------------------------------- download

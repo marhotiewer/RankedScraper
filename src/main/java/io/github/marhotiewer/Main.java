@@ -2,6 +2,9 @@ package io.github.marhotiewer;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 public class Main {
 
@@ -9,7 +12,7 @@ public class Main {
 
     /** Usage: java Main [songs folder] */
     public static void main(String[] args) throws Exception {
-        Path songsDir = args.length > 0 ? Path.of(args[0]) : DEFAULT_SONGS_DIR;
+        Path songsDir = (args.length > 0 ? Path.of(args[0]) : DEFAULT_SONGS_DIR).toAbsolutePath().normalize();
 
         // ---- 1. scrape the ranked lists
 
@@ -42,19 +45,44 @@ public class Main {
         System.out.printf("%nTotal: %d songs (both: %d, ScoreSaber only: %d, BeatLeader only: %d)%n%n",
                 songs.size(), both, ssOnly, blOnly);
 
-        // ---- 2. download them all
+        // ---- 2. find out what is already downloaded
 
-        System.out.println("Downloading to " + songsDir.toAbsolutePath());
+        System.out.println("Scanning " + songsDir);
+        SongLibrary library = SongLibrary.scan(songsDir,
+                (folder, done, total) -> System.out.printf("\rHashing     %s %d/%d", bar(done, total), done, total));
+
+        List<RankedSongScraper.RankedSong> missing = songs.stream()
+                .filter(song -> !library.contains(song.getHash()))
+                .toList();
+
+        System.out.printf("%nInstalled: %d songs, %d ranked songs already present, %d to download%n",
+                library.size(), songs.size() - missing.size(), missing.size());
+        if (!library.unreadable().isEmpty()) {
+            System.out.printf("Skipped %d folder(s) that could not be hashed:%n", library.unreadable().size());
+            for (SongLibrary.UnreadableFolder f : library.unreadable()) {
+                System.out.printf("  %s: %s%n", f.folder().getFileName(), f.reason());
+            }
+        }
+        System.out.println();
+
+        if (missing.isEmpty()) {
+            System.out.println("Everything is up to date.");
+            return;
+        }
+
+        // ---- 3. download the missing ones
+
+        System.out.println("Downloading to " + songsDir);
 
         SongBatchDownloader.ProgressListener downloadProgress = new SongBatchDownloader.ProgressListener() {
             @Override
-            public void onSongStarted(RankedSongScraper.RankedSong song, int index, int total) {
-                print(index - 1, total, song.getHash());
+            public void onSongStarted(String hash, int index, int total) {
+                print(index - 1, total, hash);
             }
 
             @Override
             public void onSongFinished(SongBatchDownloader.SongResult result, int completed, int total) {
-                print(completed, total, result.song().getHash());
+                print(completed, total, result.hash());
             }
 
             private void print(int done, int total, String hash) {
@@ -62,19 +90,23 @@ public class Main {
             }
         };
 
+        List<String> missingHashes = missing.stream().map(RankedSongScraper.RankedSong::getHash).toList();
         SongBatchDownloader.Summary summary = new SongBatchDownloader()
-                .downloadAll(songs, songsDir, downloadProgress);
+                .downloadAll(missingHashes, songsDir, downloadProgress);
 
-        // ---- 3. report
+        // ---- 4. report
 
         System.out.printf("%n%nDone: %d downloaded, %d not found, %d failed%n",
                 summary.count(SongBatchDownloader.Status.DOWNLOADED),
                 summary.count(SongBatchDownloader.Status.NOT_FOUND),
                 summary.count(SongBatchDownloader.Status.FAILED));
 
+        Map<String, RankedSongScraper.RankedSong> byHash = missing.stream()
+                .collect(Collectors.toMap(RankedSongScraper.RankedSong::getHash, Function.identity(), (a, b) -> a));
         for (SongBatchDownloader.SongResult problem : summary.problems()) {
+            RankedSongScraper.RankedSong song = byHash.get(problem.hash());
             System.out.printf("  [%s] %s (%s): %s%n",
-                    problem.status(), problem.song().getName(), problem.song().getHash(), problem.error());
+                    problem.status(), song != null ? song.getName() : "?", problem.hash(), problem.error());
         }
     }
 

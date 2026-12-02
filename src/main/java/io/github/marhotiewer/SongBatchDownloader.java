@@ -8,10 +8,12 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * Downloads many songs one after another using {@link SongDownloader}.
+ * Downloads many songs (by hash) one after another using {@link SongDownloader}.
  *
- * A failing song never stops the batch: every song ends up as one
+ * A failing song never stops the batch: every hash ends up as one
  * {@link SongResult}, and the full list is returned in a {@link Summary}.
+ * Filtering out songs that are already installed is up to the caller
+ * (see {@link SongLibrary}).
  *
  * Progress reporting is optional (pass a {@link ProgressListener} or null).
  * Callbacks run on the thread that called downloadAll(). In a GUI, run
@@ -19,7 +21,7 @@ import java.util.List;
  * callbacks. To cancel, interrupt that background thread: downloadAll() then
  * throws InterruptedException (already finished downloads stay on disk).
  *
- * Requires Java 16+ (records). No external dependencies.
+ * Requires Java 16+ (records). Depends only on {@link SongDownloader}.
  */
 public class SongBatchDownloader {
 
@@ -31,8 +33,8 @@ public class SongBatchDownloader {
         FAILED
     }
 
-    /** Outcome for one song. folder is null unless status is DOWNLOADED; error is null if it succeeded. */
-    public record SongResult(RankedSongScraper.RankedSong song, Status status, Path folder, String error) { }
+    /** Outcome for one hash. folder is null unless status is DOWNLOADED; error is null if it succeeded. */
+    public record SongResult(String hash, Status status, Path folder, String error) { }
 
     /** All results of a finished batch, in input order. */
     public record Summary(List<SongResult> results) {
@@ -49,7 +51,7 @@ public class SongBatchDownloader {
     public interface ProgressListener {
 
         /** A song is about to be downloaded. index is 1-based. */
-        default void onSongStarted(RankedSongScraper.RankedSong song, int index, int total) { }
+        default void onSongStarted(String hash, int index, int total) { }
 
         /** A song finished (successfully or not). completed counts finished songs so far. */
         void onSongFinished(SongResult result, int completed, int total);
@@ -68,24 +70,24 @@ public class SongBatchDownloader {
     }
 
     /**
-     * Downloads every song into songsRoot (created if missing).
+     * Downloads every hash into songsRoot (created if missing).
      *
      * @param listener optional progress listener, may be null
      * @throws InterruptedException if the calling thread is interrupted (cancel)
      */
-    public Summary downloadAll(Collection<RankedSongScraper.RankedSong> songs, Path songsRoot,
+    public Summary downloadAll(Collection<String> hashes, Path songsRoot,
                                ProgressListener listener) throws InterruptedException {
         ProgressListener progress = listener != null ? listener : (r, done, total) -> { };
 
-        List<SongResult> results = new ArrayList<>(songs.size());
-        int total = songs.size();
+        List<SongResult> results = new ArrayList<>(hashes.size());
+        int total = hashes.size();
         int index = 0;
 
-        for (RankedSongScraper.RankedSong song : songs) {
+        for (String hash : hashes) {
             index++;
-            notifyStarted(progress, song, index, total);
+            notifyStarted(progress, hash, index, total);
 
-            SongResult result = downloadOne(song, songsRoot);
+            SongResult result = downloadOne(hash, songsRoot);
             results.add(result);
             notifyFinished(progress, result, index, total);
 
@@ -94,22 +96,22 @@ public class SongBatchDownloader {
         return new Summary(List.copyOf(results));
     }
 
-    private SongResult downloadOne(RankedSongScraper.RankedSong song, Path songsRoot) throws InterruptedException {
+    private SongResult downloadOne(String hash, Path songsRoot) throws InterruptedException {
         try {
-            Path folder = downloader.download(song.getHash(), songsRoot);
-            return new SongResult(song, Status.DOWNLOADED, folder, null);
+            Path folder = downloader.download(hash, songsRoot);
+            return new SongResult(hash, Status.DOWNLOADED, folder, null);
         } catch (FileNotFoundException e) {
-            return new SongResult(song, Status.NOT_FOUND, null, e.getMessage());
+            return new SongResult(hash, Status.NOT_FOUND, null, e.getMessage());
         } catch (IOException | RuntimeException e) {
-            return new SongResult(song, Status.FAILED, null, e.toString());
+            return new SongResult(hash, Status.FAILED, null, e.toString());
         }
         // InterruptedException is deliberately not caught: it cancels the whole batch.
     }
 
     // A misbehaving listener (e.g. a GUI exception) must never break the batch.
 
-    private static void notifyStarted(ProgressListener l, RankedSongScraper.RankedSong s, int i, int t) {
-        try { l.onSongStarted(s, i, t); } catch (RuntimeException ignored) { }
+    private static void notifyStarted(ProgressListener l, String hash, int i, int t) {
+        try { l.onSongStarted(hash, i, t); } catch (RuntimeException ignored) { }
     }
 
     private static void notifyFinished(ProgressListener l, SongResult r, int done, int t) {
