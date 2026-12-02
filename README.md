@@ -56,9 +56,7 @@ from the command line.
 - Optionally keeps an *All ranked* playlist up to date in your Playlists folder.
 - Opens instantly: the last synced list is saved, and folder hashes are cached, so a rescan only hashes folders that changed.
 - Activity log of everything that happened, plus notifications and taskbar progress.
-- Keyboard shortcuts: <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>5</kbd> pages, <kbd>Ctrl</kbd>+<kbd>F</kbd> search,
-  <kbd>Ctrl</kbd>+<kbd>R</kbd> sync, <kbd>Ctrl</kbd>+<kbd>D</kbd> download missing, <kbd>Ctrl</kbd>+<kbd>T</kbd> theme,
-  <kbd>Esc</kbd> cancel (<kbd>Cmd</kbd> on macOS).
+- Your system's own folder and save dialogs (the modern Explorer dialog on Windows).
 
 ## Run
 

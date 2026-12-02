@@ -2,16 +2,14 @@ package io.github.marhotiewer.gui;
 
 import io.github.marhotiewer.AppPaths;
 import io.github.marhotiewer.RankedSong;
+import com.formdev.flatlaf.util.SystemFileChooser;
 
-import javax.swing.AbstractAction;
 import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
-import javax.swing.KeyStroke;
 import javax.swing.Timer;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -27,9 +25,6 @@ import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
 import java.awt.Rectangle;
 import java.awt.Taskbar;
-import java.awt.Toolkit;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -99,7 +94,7 @@ final class MainFrame extends JFrame {
         });
 
         syncButton = Widgets.button("Sync", Icons.of(Icons.Kind.SYNC, 16), controller::sync);
-        syncButton.setToolTipText("Fetch the latest ranked lists (Ctrl+R)");
+        syncButton.setToolTipText("Fetch the latest ranked lists");
         mainButton = Widgets.primary("Update all", Icons.of(Icons.Kind.DOWNLOAD, 16, Color.WHITE), this::mainAction);
 
         pages.add(new OverviewPage(ctx));
@@ -110,7 +105,6 @@ final class MainFrame extends JFrame {
         for (int i = 0; i < pages.size(); i++) pageHost.add(pages.get(i), String.valueOf(i));
 
         setContentPane(buildContent());
-        installShortcuts();
 
         state.addListener(change -> {
             refreshStatus();
@@ -222,14 +216,23 @@ final class MainFrame extends JFrame {
             toast(Toast.Kind.INFO, "One moment", "Wait for the current job to finish, or cancel it.");
             return;
         }
-        JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("Choose your songs folder (Beat Saber_Data/CustomLevels)");
-        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-        Path current = state.songsDir();
-        if (current != null && Files.isDirectory(current)) chooser.setCurrentDirectory(current.toFile());
-        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
-            controller.setSongsDir(chooser.getSelectedFile().toPath().toAbsolutePath().normalize());
-        }
+        Path chosen = chooseFolder(this, "Choose your songs folder (Beat Saber_Data/CustomLevels)", state.songsDir());
+        if (chosen != null) controller.setSongsDir(chosen);
+    }
+
+    /**
+     * Shows the operating system's own folder picker (the modern Explorer dialog on Windows, Finder on
+     * macOS, GTK on Linux). FlatLaf falls back to the Swing chooser where no native dialog is available.
+     *
+     * @return the chosen folder, or null if cancelled
+     */
+    static Path chooseFolder(java.awt.Component parent, String title, Path start) {
+        SystemFileChooser chooser = new SystemFileChooser();
+        chooser.setDialogTitle(title);
+        chooser.setFileSelectionMode(SystemFileChooser.DIRECTORIES_ONLY);
+        if (start != null && Files.isDirectory(start)) chooser.setCurrentDirectory(start.toFile());
+        if (chooser.showOpenDialog(parent) != SystemFileChooser.APPROVE_OPTION || chooser.getSelectedFile() == null) return null;
+        return chooser.getSelectedFile().toPath().toAbsolutePath().normalize();
     }
 
     // ---------------------------------------------------------------- actions
@@ -251,43 +254,6 @@ final class MainFrame extends JFrame {
         System.exit(0);
     }
 
-    private void installShortcuts() {
-        int menu = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
-        JComponent root = getRootPane();
-        for (int i = 0; i < pages.size(); i++) {
-            int index = i;
-            bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_1 + i, menu), "page" + i, () -> showPage(index));
-        }
-        bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_F, menu), "search", () -> {
-            showPage(1);
-            ((BrowsePage) pages.get(1)).focusSearch();
-        });
-        bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_R, menu), "sync", () -> {
-            if (!controller.busy()) controller.sync();
-        });
-        bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0), "sync2", () -> {
-            if (!controller.busy()) controller.sync();
-        });
-        bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_D, menu), "download", () -> {
-            if (!controller.busy()) controller.downloadMissing();
-        });
-        bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_T, menu), "theme", () ->
-                App.applyTheme(settings.theme() == Settings.Theme.DARK ? Settings.Theme.LIGHT : Settings.Theme.DARK, settings.accent()));
-        bind(root, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "cancel", () -> {
-            if (controller.busy()) controller.cancel();
-        });
-    }
-
-    private static void bind(JComponent c, KeyStroke key, String name, Runnable action) {
-        c.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(key, name);
-        c.getActionMap().put(name, new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                action.run();
-            }
-        });
-    }
-
     // ---------------------------------------------------------------- status
 
     private void refreshStatus() {
@@ -297,7 +263,7 @@ final class MainFrame extends JFrame {
         mainButton.setText(busy ? "Cancel" : state.songsDir() == null ? "Choose folder" : "Update all");
         mainButton.setIcon(Icons.of(busy ? Icons.Kind.CANCEL : state.songsDir() == null ? Icons.Kind.FOLDER : Icons.Kind.DOWNLOAD,
                 16, Color.WHITE));
-        mainButton.setToolTipText(busy ? "Stop the running job (Esc)"
+        mainButton.setToolTipText(busy ? "Stop the running job"
                 : "Sync if the list is older than 12 hours, scan your folder and download every missing map you want");
         Widgets.restylePrimary(mainButton);
         syncButton.setEnabled(!busy);
@@ -422,7 +388,7 @@ final class MainFrame extends JFrame {
                     settings.theme() == Settings.Theme.DARK ? Settings.Theme.LIGHT : Settings.Theme.DARK, settings.accent()));
             Runnable themeIcon = () -> {
                 theme.setIcon(Icons.of(settings.theme() == Settings.Theme.DARK ? Icons.Kind.SUN : Icons.Kind.MOON, 18));
-                theme.setToolTipText(settings.theme() == Settings.Theme.DARK ? "Light theme (Ctrl+T)" : "Dark theme (Ctrl+T)");
+                theme.setToolTipText(settings.theme() == Settings.Theme.DARK ? "Light theme" : "Dark theme");
             };
             themeIcon.run();
             onThemeChange(themeIcon);
@@ -431,8 +397,6 @@ final class MainFrame extends JFrame {
             bottom.add(folderChip, BorderLayout.CENTER);
             JPanel themeRow = Widgets.transparent(new BorderLayout());
             themeRow.add(theme, BorderLayout.WEST);
-            JLabel hint = Widgets.small("Ctrl+1…5 to switch pages");
-            themeRow.add(hint, BorderLayout.EAST);
             bottom.add(themeRow, BorderLayout.SOUTH);
 
             add(brand, BorderLayout.NORTH);
@@ -472,7 +436,6 @@ final class MainFrame extends JFrame {
             setMaximumSize(d);
             setPreferredSize(new Dimension(px(200), px(40)));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            setToolTipText(pages.get(index).title() + " (Ctrl+" + (index + 1) + ")");
             addMouseListener(new MouseAdapter() {
                 @Override
                 public void mousePressed(MouseEvent e) {

@@ -31,11 +31,14 @@ class BeatSaberLocatorTest {
 
     @Test
     void playlistsFolderSitsNextToTheGameData() {
-        Path levels = Path.of("/games/Beat Saber/Beat Saber_Data/CustomLevels");
-        assertEquals(Path.of("/games/Beat Saber/Playlists"), BeatSaberLocator.playlistsDirFor(levels));
-        assertEquals(Path.of("/games/Beat Saber/Playlists"),
-                BeatSaberLocator.playlistsDirFor(Path.of("/games/Beat Saber/beat saber_data/customlevels")));
-        assertNull(BeatSaberLocator.playlistsDirFor(Path.of("/somewhere/songs")));
+        // an absolute base, so the expectation holds on Windows (drive letter) and elsewhere
+        Path game = Path.of("games", "Beat Saber").toAbsolutePath();
+        Path playlists = game.resolve("Playlists");
+        assertEquals(playlists, BeatSaberLocator.playlistsDirFor(game.resolve("Beat Saber_Data").resolve("CustomLevels")));
+        assertEquals(playlists, BeatSaberLocator.playlistsDirFor(game.resolve("beat saber_data").resolve("customlevels")));
+        assertEquals(playlists, BeatSaberLocator.playlistsDirFor(Path.of("games", "Beat Saber", "Beat Saber_Data", "CustomLevels")),
+                "a relative folder is made absolute first");
+        assertNull(BeatSaberLocator.playlistsDirFor(game.resolveSibling("songs")));
         assertNull(BeatSaberLocator.playlistsDirFor(null));
     }
 

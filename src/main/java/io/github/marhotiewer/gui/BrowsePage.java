@@ -7,12 +7,11 @@ import io.github.marhotiewer.RankedDifficulty;
 import io.github.marhotiewer.RankedSong;
 import io.github.marhotiewer.SongFilter;
 
-import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
-import javax.swing.JFileChooser;
+import com.formdev.flatlaf.util.SystemFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
@@ -22,7 +21,6 @@ import javax.swing.JSpinner;
 import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
-import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.RowSorter;
 import javax.swing.SortOrder;
@@ -31,7 +29,6 @@ import javax.swing.SwingConstants;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.TableCellRenderer;
@@ -44,8 +41,6 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.File;
@@ -176,18 +171,6 @@ final class BrowsePage extends Page {
         table.requestFocusInWindow();
     }
 
-    /** Focuses the search field (Ctrl+F). */
-    void focusSearch() {
-        search.requestFocusInWindow();
-        search.selectAll();
-    }
-
-    /** Switches the status filter, e.g. "MISSING" when coming from a link elsewhere. */
-    void showStatus(String status) {
-        StatusFilter f = StatusFilter.valueOf(status);
-        statusButtons[f.ordinal()].doClick();
-    }
-
     // ---------------------------------------------------------------- filter bar
 
     private JPanel filterBar() {
@@ -198,14 +181,6 @@ final class BrowsePage extends Page {
             @Override public void insertUpdate(DocumentEvent e) { refilter.restart(); }
             @Override public void removeUpdate(DocumentEvent e) { refilter.restart(); }
             @Override public void changedUpdate(DocumentEvent e) { refilter.restart(); }
-        });
-        search.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), "toTable");
-        search.getActionMap().put("toTable", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                table.requestFocusInWindow();
-                if (table.getRowCount() > 0 && table.getSelectedRow() < 0) table.setRowSelectionInterval(0, 0);
-            }
         });
 
         // segmented status filter
@@ -367,15 +342,6 @@ final class BrowsePage extends Page {
                 }
             }
         });
-        table.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
-                .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "details");
-        table.getActionMap().put("details", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                List<RankedSong> sel = selection();
-                if (!sel.isEmpty()) ctx.frame().showDetails(sel.getFirst());
-            }
-        });
     }
 
     /** The selected songs, in view order. */
@@ -509,18 +475,22 @@ final class BrowsePage extends Page {
         }
     }
 
-    /** A save dialog that adds the extension and confirms overwriting. Null if cancelled. */
+    /** The system save dialog; adds the extension if missing and never replaces a file unasked. Null if cancelled. */
     private File chooseFile(String title, Path dir, String name, String description, String extension) {
-        JFileChooser chooser = new JFileChooser();
+        // the operating system's own save dialog (FlatLaf falls back to Swing where there is none);
+        // it asks before replacing a file itself
+        SystemFileChooser chooser = new SystemFileChooser();
         chooser.setDialogTitle(title);
-        chooser.setFileFilter(new FileNameExtensionFilter(description + " (*." + extension + ")", extension));
+        chooser.setFileFilter(new SystemFileChooser.FileNameExtensionFilter(description + " (*." + extension + ")", extension));
+        chooser.putPlatformProperty(SystemFileChooser.WINDOWS_DEFAULT_EXTENSION, extension); // Windows adds it itself
         if (dir != null && Files.isDirectory(dir)) chooser.setCurrentDirectory(dir.toFile());
-        chooser.setSelectedFile(new File(chooser.getCurrentDirectory(), name));
-        if (chooser.showSaveDialog(ctx.frame()) != JFileChooser.APPROVE_OPTION) return null;
+        File start = chooser.getCurrentDirectory();
+        chooser.setSelectedFile(start != null ? new File(start, name) : new File(name));
+        if (chooser.showSaveDialog(ctx.frame()) != SystemFileChooser.APPROVE_OPTION || chooser.getSelectedFile() == null) return null;
         File file = chooser.getSelectedFile();
-        if (!file.getName().toLowerCase(java.util.Locale.ROOT).endsWith("." + extension)) {
-            file = new File(file.getParentFile(), file.getName() + "." + extension);
-        }
+        if (file.getName().toLowerCase(java.util.Locale.ROOT).endsWith("." + extension)) return file;
+        // the extension was added here, so this name was not checked by the dialog
+        file = new File(file.getParentFile(), file.getName() + "." + extension);
         if (file.exists() && javax.swing.JOptionPane.showConfirmDialog(ctx.frame(), file.getName() + " already exists. Replace it?",
                 title, javax.swing.JOptionPane.YES_NO_OPTION, javax.swing.JOptionPane.WARNING_MESSAGE) != javax.swing.JOptionPane.YES_OPTION) {
             return null;

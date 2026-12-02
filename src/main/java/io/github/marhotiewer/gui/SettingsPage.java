@@ -10,7 +10,6 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
-import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
@@ -224,7 +223,7 @@ final class SettingsPage extends Page {
         }
 
         Form f = new Form();
-        f.row("Theme", Widgets.row(SECTION, dark, light), "Ctrl+T switches between them.");
+        f.row("Theme", Widgets.row(SECTION, dark, light), null);
         f.row("Accent color", swatches, null);
         return Widgets.card("Appearance", null, f.panel);
     }
@@ -266,9 +265,7 @@ final class SettingsPage extends Page {
         JLabel version = Widgets.dim("RankedScraper " + AppPaths.version() + " · Java " + Runtime.version().feature());
         JButton github = Widgets.flat("Project on GitHub", Icons.of(Icons.Kind.LINK, 14),
                 () -> SongActions.browse(ctx, "https://github.com/marhotiewer/RankedScraper"));
-        JLabel shortcuts = Widgets.small("<html>Shortcuts: Ctrl+1…5 pages · Ctrl+F search · Ctrl+R sync · "
-                + "Ctrl+D download missing · Ctrl+T theme · Esc cancel</html>");
-        return Widgets.card("About", github, Widgets.column(GAP, version, shortcuts));
+        return Widgets.card("About", github, Widgets.column(GAP, version));
     }
 
     // ---------------------------------------------------------------- actions
@@ -286,13 +283,9 @@ final class SettingsPage extends Page {
     }
 
     private void choosePlaylists() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("Choose your Playlists folder");
-        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
-        Path current = ctx.controller().playlistsDir();
-        if (current != null && Files.isDirectory(current)) chooser.setCurrentDirectory(current.toFile());
-        if (chooser.showOpenDialog(ctx.frame()) == JFileChooser.APPROVE_OPTION) {
-            ctx.settings().setPlaylistsDir(chooser.getSelectedFile().toPath().toAbsolutePath().normalize());
+        Path chosen = MainFrame.chooseFolder(ctx.frame(), "Choose your Playlists folder", ctx.controller().playlistsDir());
+        if (chosen != null) {
+            ctx.settings().setPlaylistsDir(chosen);
             refreshFolders();
         }
     }
