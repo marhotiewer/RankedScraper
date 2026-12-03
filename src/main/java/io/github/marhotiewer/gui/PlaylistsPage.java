@@ -69,6 +69,11 @@ final class PlaylistsPage extends Page {
 
     private static final String[] COLUMNS = {"", "Song", "Difficulties", "Stars", "Your acc", "Status"};
     private static final int COVER = 0, SONG = 1, DIFFS = 2, STARS = 3, ACC = 4, STATUS = 5;
+    private static final String[] COLUMN_TIPS = {null, null,
+            "The difficulties this playlist highlights in game",
+            "Star rating of the hardest highlighted difficulty (the dot shows the platform)",
+            "Your lowest accuracy on the highlighted difficulties: what there is to improve",
+            "Whether the map is in your songs folder"};
     private static final int LIST_WIDTH = 300;
     private static final int DETAIL_COVER = 112;
 
@@ -128,6 +133,7 @@ final class PlaylistsPage extends Page {
         folderButton = Widgets.button(SongActions.isMac() ? "Show in Finder" : "Open folder", Icons.of(Icons.Kind.FOLDER, 16), () -> {
             if (library.dir() != null) SongActions.openFolder(ctx, library.dir());
         });
+        folderButton.setToolTipText("Open your Playlists folder");
         JButton refreshButton = Widgets.button("Refresh", Icons.of(Icons.Kind.SYNC, 16), library::refresh);
         refreshButton.setToolTipText("Read the Playlists folder again");
 
@@ -139,6 +145,7 @@ final class PlaylistsPage extends Page {
         edit = Widgets.button("Rename…", null, this::editDetails);
         edit.setToolTipText("Change the title and description");
         delete = Widgets.button("Delete", null, this::deletePlaylist);
+        delete.setToolTipText("Delete the playlist file; the maps in it stay installed");
 
         // ---- top bar: search the playlists, then the folder actions
         search.putClientProperty("JTextField.placeholderText", "Search playlists…");
@@ -187,7 +194,7 @@ final class PlaylistsPage extends Page {
         body.add(emptyCard(), "empty");
 
         JPanel bottom = Widgets.transparent(new BorderLayout(px(GAP), 0));
-        bottom.add(countLabel, BorderLayout.WEST);
+        bottom.add(countLabel, BorderLayout.CENTER); // a long folder path ends in "…" instead of being cut off
 
         JPanel content = Widgets.transparent(new BorderLayout(0, px(SECTION - 4)));
         content.setBorder(Theme.pad(4, MARGIN, MARGIN - 4, MARGIN));
@@ -457,7 +464,9 @@ final class PlaylistsPage extends Page {
         download.setText(!scanned || missing > 0 ? "Download " + (scanned ? Format.count(missing) + " missing" : "missing") : "All installed");
         download.setEnabled(idle && folder && missing > 0);
         download.setToolTipText(ctx.state().songsDir() == null ? "Choose your songs folder first"
-                : !idle ? "Wait for the running job to finish" : null);
+                : !scanned ? "Your songs folder has not been scanned yet"
+                : !idle ? "Wait for the running job to finish"
+                : missing > 0 ? "Download the maps in this playlist that you don't have yet" : null);
         Widgets.restylePrimary(download);
         boolean recipe = p.hasRecipe();
         update.setVisible(recipe);
@@ -598,7 +607,7 @@ final class PlaylistsPage extends Page {
         String where = trash ? (SongActions.isMac() ? "the Trash" : "the Recycle Bin") : null;
         int answer = JOptionPane.showConfirmDialog(ctx.frame(),
                 "Delete the playlist “" + p.title() + "”?\n" + (where != null ? "The file goes to " + where + "." : "The file is deleted for good.")
-                        + " The songs themselves stay installed.",
+                        + " The maps in it stay installed.",
                 "Delete playlist", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
         if (answer != JOptionPane.OK_OPTION) return;
         try {
@@ -781,8 +790,8 @@ final class PlaylistsPage extends Page {
         table.getTableHeader().setReorderingAllowed(false);
         table.putClientProperty("JTable.showHorizontalLines", false);
 
-        int[] widths = {60, 260, 128, 80, 104, 120};
-        int[] minimum = {60, 120, 128, 76, 96, 104}; // Stars fits "Unranked"
+        int[] widths = {60, 260, 140, 80, 104, 120};
+        int[] minimum = {60, 120, 140, 76, 96, 104}; // all five difficulty chips; Stars fits "Unranked"
         for (int i = 0; i < widths.length; i++) {
             TableColumn col = table.getColumnModel().getColumn(i);
             col.setPreferredWidth(px(widths[i]));
@@ -792,7 +801,10 @@ final class PlaylistsPage extends Page {
         coverCol.setMaxWidth(px(widths[COVER]));
         TableCellRenderer leading = (t, v, sel, focus, row, col) -> {
             Component c = t.getTableHeader().getDefaultRenderer().getTableCellRendererComponent(t, v, sel, focus, row, col);
-            if (c instanceof JLabel l) l.setHorizontalAlignment(SwingConstants.LEADING);
+            if (c instanceof JLabel l) {
+                l.setHorizontalAlignment(SwingConstants.LEADING);
+                l.setToolTipText(COLUMN_TIPS[t.convertColumnIndexToModel(col)]);
+            }
             return c;
         };
         for (int i = 0; i < COLUMNS.length; i++) table.getColumnModel().getColumn(i).setHeaderRenderer(leading);
@@ -904,7 +916,7 @@ final class PlaylistsPage extends Page {
         }
     }
 
-    /** The highest star rating among the highlighted difficulties; "Not ranked" for other maps. */
+    /** The highest star rating among the highlighted difficulties; "Unranked" for other maps. */
     private final class StarsCell extends SongCells.PaintedCell {
         @Override
         void paintCell(Graphics2D g) {

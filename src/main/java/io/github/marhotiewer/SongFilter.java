@@ -58,6 +58,13 @@ public record SongFilter(String query, Scope scope, double minStars, double maxS
                 default -> true;
             };
         }
+
+        /** The platforms that {@link #counts(Platform) count}, e.g. whose difficulties a playlist highlights. */
+        public java.util.Set<Platform> platforms() {
+            java.util.Set<Platform> set = java.util.EnumSet.noneOf(Platform.class);
+            for (Platform p : Platform.values()) if (counts(p)) set.add(p);
+            return set;
+        }
     }
 
     /** Matches every ranked song. */

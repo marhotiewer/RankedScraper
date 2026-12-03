@@ -11,7 +11,14 @@ final class ActivityLog {
 
     enum Level { INFO, SUCCESS, WARNING, ERROR }
 
-    record Entry(LocalTime time, Level level, String text) { }
+    record Entry(LocalTime time, Level level, String text) {
+        private static final java.time.format.DateTimeFormatter CLOCK = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss");
+
+        /** Always with seconds, e.g. 14:05:00 (LocalTime.toString() drops zero seconds). */
+        String clock() {
+            return CLOCK.format(time);
+        }
+    }
 
     private static final int MAX_ENTRIES = 5000;
 
@@ -62,7 +69,7 @@ final class ActivityLog {
     /** The whole log as text, e.g. for the clipboard. */
     String asText() {
         StringBuilder sb = new StringBuilder();
-        for (Entry e : entries) sb.append(e.time()).append("  ").append(e.level()).append("  ").append(e.text()).append('\n');
+        for (Entry e : entries) sb.append(e.clock()).append("  ").append(e.level()).append("  ").append(e.text()).append('\n');
         return sb.toString();
     }
 }

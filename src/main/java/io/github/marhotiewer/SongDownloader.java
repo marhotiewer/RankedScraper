@@ -206,7 +206,7 @@ public class SongDownloader {
     private HttpResponse<byte[]> fetch(String url, ByteProgress progress) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(60))
-                .header("User-Agent", "RankedScraper/2.0")
+                .header("User-Agent", AppPaths.USER_AGENT)
                 .GET()
                 .build();
 

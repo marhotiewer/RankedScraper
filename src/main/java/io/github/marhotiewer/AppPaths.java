@@ -53,6 +53,9 @@ public final class AppPaths {
         return dataDir().resolve("covers");
     }
 
+    /** How RankedScraper introduces itself to the sites it reads, e.g. "RankedScraper/2.1.0". */
+    public static final String USER_AGENT = "RankedScraper/" + version();
+
     /** The app version from the jar manifest, or "dev" when run from an IDE. */
     public static String version() {
         String v = AppPaths.class.getPackage().getImplementationVersion();

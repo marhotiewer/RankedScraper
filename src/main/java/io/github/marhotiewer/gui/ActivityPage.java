@@ -107,7 +107,7 @@ final class ActivityPage extends Page {
             g2.setFont(Theme.font(Font.PLAIN, -1));
             FontMetrics fm = g2.getFontMetrics();
             int y = (getHeight() - fm.getHeight()) / 2 + fm.getAscent();
-            String time = entry.time().toString();
+            String time = entry.clock();
             g2.setColor(Theme.dim());
             g2.drawString(time, px(4), y);
             int x = px(4) + fm.stringWidth("00:00:00") + px(14);

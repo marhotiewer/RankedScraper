@@ -66,6 +66,7 @@ final class SettingsPage extends Page {
 
         browseSongs = Widgets.button("Browse…", Icons.of(Icons.Kind.FOLDER, 16), () -> ctx.frame().chooseSongsFolder());
         detect = Widgets.button("Find Beat Saber", Icons.of(Icons.Kind.SEARCH, 16), this::detect);
+        detect.setToolTipText("Look for a Steam or Oculus install and use its songs and Playlists folders");
 
         JPanel column = new Widgets.WidthTrackingPanel(new GridBagLayout());
         column.setBorder(Theme.pad(4, MARGIN, MARGIN, MARGIN));
@@ -191,6 +192,7 @@ final class SettingsPage extends Page {
             f.row(p.displayName(), Widgets.row(GAP, row.field, row.change, row.remove), null);
         }
         refreshScores = Widgets.button("Refresh scores", Icons.of(Icons.Kind.SYNC, 16), () -> ctx.controller().refreshScores());
+        refreshScores.setToolTipText("Read your newest scores now");
         f.row("", Widgets.row(GAP, refreshScores), null);
         f.hint(accountsHint);
         refreshAccounts();
@@ -208,7 +210,7 @@ final class SettingsPage extends Page {
             if (t != null && (newest == null || t.isAfter(newest))) newest = t;
         }
         accountsHint.setText(newest == null
-                ? "Link your accounts by searching your player name to see and filter your scores. Scores are public, so no password is needed."
+                ? "Link an account by searching your player name. Scores are public, so no password is needed."
                 : "Scores read " + Format.ago(newest) + ". They are read again with every sync.");
     }
 
@@ -250,7 +252,8 @@ final class SettingsPage extends Page {
         Form f = new Form();
         f.row("Parallel downloads", Widgets.row(SECTION, parallel, parallelValue),
                 "More is faster on a fast connection. BeatSaver handles a few at once easily.");
-        f.row("Download missing maps", Widgets.row(0, scope), "\u201cRanked on\u201d includes maps ranked on both platforms, \u201cOnly on\u201d leaves those out.");
+        f.row("Maps to download", Widgets.row(0, scope),
+                "Used by Update all and Download missing. \u201cOnly on\u201d leaves out maps ranked on both.");
         f.row("Star rating", Widgets.row(GAP, minStars, Widgets.dim("to"), maxStars, Widgets.dim("★  (20 = no limit)")), null);
         f.hint(downloadSummary);
         return Widgets.card("Downloads", null, f.panel);
@@ -331,7 +334,7 @@ final class SettingsPage extends Page {
             ctx.controller().forgetHashes();
             ctx.controller().scan();
         });
-        rescan.setToolTipText("Hash every song folder again instead of trusting the hash cache");
+        rescan.setToolTipText("Read every song folder again from scratch. Use this if maps show the wrong status.");
 
         Form f = new Form();
         f.row("Data folder", Widgets.row(GAP, path, open), "The saved ranked list and scores, the hash cache and cover thumbnails.");

@@ -96,7 +96,7 @@ final class MainFrame extends JFrame {
         });
 
         syncButton = Widgets.button("Sync", Icons.of(Icons.Kind.SYNC, 16), controller::sync);
-        syncButton.setToolTipText("Fetch the latest ranked lists");
+        syncButton.setToolTipText("Fetch the latest ranked lists from ScoreSaber and BeatLeader, and your scores");
         mainButton = Widgets.primary("Update all", Icons.of(Icons.Kind.DOWNLOAD, 16, Color.WHITE), this::mainAction);
 
         pages.add(new OverviewPage(ctx));
@@ -120,8 +120,8 @@ final class MainFrame extends JFrame {
         state.addListener(change -> {
             refreshStatus();
             if (change == AppState.Change.JOB) updateTaskbar();
-            // another songs folder means another Playlists folder; a finished job may have written "All ranked"
-            if (change == AppState.Change.LIBRARY || (change == AppState.Change.JOB && state.job() == null)) playlists.refresh();
+            // a finished job may have written the "All ranked" playlist
+            if (change == AppState.Change.JOB && state.job() == null) playlists.refresh();
         });
 
         setMinimumSize(new Dimension(px(1000), px(640)));
@@ -233,7 +233,7 @@ final class MainFrame extends JFrame {
 
     void chooseSongsFolder() {
         if (controller.busy()) {
-            toast(Toast.Kind.INFO, "One moment", "Wait for the current job to finish, or cancel it.");
+            toast(Toast.Kind.INFO, "One moment", "Wait for the running job to finish, or cancel it.");
             return;
         }
         Path chosen = chooseFolder(this, "Choose your songs folder (Beat Saber_Data/CustomLevels)", state.songsDir());
@@ -293,6 +293,7 @@ final class MainFrame extends JFrame {
         mainButton.setIcon(Icons.of(busy ? Icons.Kind.CANCEL : state.songsDir() == null ? Icons.Kind.FOLDER : Icons.Kind.DOWNLOAD,
                 16, Color.WHITE));
         mainButton.setToolTipText(busy ? "Stop the running job"
+                : state.songsDir() == null ? "Choose your Beat Saber songs folder"
                 : "Sync if the list is older than 12 hours, scan your folder and download every missing map you want");
         Widgets.restylePrimary(mainButton);
         syncButton.setEnabled(!busy);

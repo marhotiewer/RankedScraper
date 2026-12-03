@@ -27,6 +27,14 @@ detected too and nothing is downloaded twice.
     <td align="center">Live speed, time left and progress per map</td>
     <td align="center">Light and dark themes with six accent colors</td>
   </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/playlists.png" width="420" alt="Playlists"></td>
+    <td align="center"><img src="docs/screenshots/new-playlist.png" width="420" alt="New playlist from filters"></td>
+  </tr>
+  <tr>
+    <td align="center">Your playlists, with what is installed and what is missing</td>
+    <td align="center">Make a playlist from filters, like maps you have not full combo'd</td>
+  </tr>
 </table>
 
 ## Features
@@ -60,10 +68,10 @@ detected too and nothing is downloaded twice.
 **Your scores** (Settings → Accounts)
 - Link your ScoreSaber and BeatLeader accounts by searching your player name. Scores are public,
   so no password or login is needed. Each platform has its own account.
-- Browse gets *Your acc* and *Your PP* columns (with a full-combo tag) and filters: *Played*,
+- Browse gets *Your acc* and *Your pp* columns (your best on the map, with a full-combo tag) and filters: *Played*,
   *Not played*, *Not full combo*, *Unplayed difficulties* and *Accuracy below X %*.
-- Song details show your accuracy, PP, rank and result on every ranked difficulty.
-- The Overview shows your rank, country rank, PP, average accuracy, ranked plays and full combos per platform.
+- Song details show your accuracy, pp, rank and result on every ranked difficulty.
+- The Overview shows your rank, country rank, pp, average accuracy, ranked plays and full combos per platform.
 - Scores are saved, so they show instantly, and are read again with every sync.
 
 **Downloads**
@@ -91,8 +99,9 @@ a console window flashes and nothing happens), Windows opens jar files with an o
 [Java 21](https://adoptium.net/temurin/releases/?version=21) with its *Associate .jar* option, or
 right-click the jar, choose *Open with* and pick `javaw.exe` in your Java 21's `bin` folder.
 
-1. The app looks for your Beat Saber install. If it doesn't find it, click the folder at the
-   bottom left and choose `Beat Saber_Data/CustomLevels`.
+1. The app looks for your Beat Saber install and uses its songs and Playlists folders. If it
+   doesn't find it, click the folder at the bottom left and choose `Beat Saber_Data/CustomLevels`,
+   then choose your `Playlists` folder on the Playlists page or in Settings.
 2. Press **Sync** to fetch the ranked lists (about half a minute), or **Update all** to sync
    and download everything missing in one go.
 
@@ -115,18 +124,19 @@ on macOS and `~/.local/share/RankedScraper` on Linux. Settings → *App data* op
 - **On your machine:** in IntelliJ IDEA, run the *Build release jar* configuration, or run
   `mvn clean package`. It runs the tests and produces `target/RankedScraper.jar`: one
   self-contained jar with every dependency inside.
-- **On GitHub:** go to *Actions → Release → Run workflow* and enter a version (e.g. `2.0.0`).
+- **On GitHub:** go to *Actions → Release → Run workflow* and enter a version (e.g. `2.1.0`).
   GitHub builds and tests the jar with that version built in (the app shows it in the sidebar)
-  and publishes it as `RankedScraper-2.0.0.jar`. Pushing a tag such as `v2.0.0` does the same.
+  and publishes it as `RankedScraper-2.1.0.jar`. Pushing a tag such as `v2.1.0` does the same.
   Every push and pull request is built and tested by the *Build* workflow.
 - **Version:** builds on your machine use `<revision>` in `pom.xml`; keep it at the version of the
   next release.
 
-**Dark title bar:** FlatLaf uses a small native library for the dark Windows title bar. The
-jar's manifest enables native access, so this works automatically when the jar is
-double-clicked or run with `java -jar`. The shared *RankedScraper* IntelliJ run configuration
-passes `--enable-native-access=ALL-UNNAMED` for the same reason; without it the app skips the
-native part instead of triggering Java's "restricted method" warning.
+**Dark title bar:** FlatLaf uses a small native library for the dark Windows title bar. On
+Java 21 to 23 it just works. Java 24 and newer warn about such libraries unless native access is
+enabled: the jar's manifest enables it, so it works when the jar is double-clicked or run with
+`java -jar`, and the shared *RankedScraper* IntelliJ run configuration passes
+`--enable-native-access=ALL-UNNAMED`. Started any other way on Java 24 or newer, the app skips the
+native library (and the dark title bar) instead of printing Java's "restricted method" warning.
 
 ## Using the classes in other projects
 

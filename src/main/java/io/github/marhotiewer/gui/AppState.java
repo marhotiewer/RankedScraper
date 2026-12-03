@@ -31,7 +31,7 @@ final class AppState {
 
     /** Where a ranked song stands. */
     enum Status {
-        INSTALLED("In library"), MISSING("Missing"), QUEUED("Queued"), DOWNLOADING("Downloading"),
+        INSTALLED("Installed"), MISSING("Missing"), QUEUED("Queued"), DOWNLOADING("Downloading"),
         FAILED("Failed"), NOT_FOUND("Not on BeatSaver");
 
         final String label;

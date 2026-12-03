@@ -11,7 +11,7 @@
     <name>RankedScraper</name>
 
     <properties>
-        <revision>2.0.0</revision>
+        <revision>2.1.0</revision>
         <!-- the code only needs Java 21, so friends on any Java 21+ can run the jar -->
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

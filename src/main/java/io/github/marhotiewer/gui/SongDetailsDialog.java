@@ -151,7 +151,7 @@ final class SongDetailsDialog extends JDialog {
         int y = 0;
         boolean scores = ctx.state().hasAccounts();
         String[] heads = scores
-                ? new String[]{"Difficulty", "Mode", "Platform", "Stars", "Your acc", "PP", "Rank", "Result", ""}
+                ? new String[]{"Difficulty", "Mode", "Platform", "Stars", "Your acc", "pp", "Rank", "Result", ""}
                 : new String[]{"Difficulty", "Mode", "Platform", "Stars", ""};
         for (int i = 0; i < heads.length; i++) {
             c.gridx = i;
@@ -181,7 +181,7 @@ final class SongDetailsDialog extends JDialog {
                 PlayerScore score = ctx.state().scores().score(song, d);
                 boolean linked = ctx.state().scores().linked().contains(d.platform());
                 String none = linked ? "Not played" : "–";
-                JLabel acc = new JLabel(score == null ? none : Format.accuracy(score.accuracy()));
+                JLabel acc = new JLabel(score == null ? none : score.hasAccuracy() ? Format.accuracy(score.accuracy()) : "Played");
                 acc.setFont(Theme.font(score == null ? Font.PLAIN : Font.BOLD, 0));
                 if (score == null) acc.setForeground(Theme.dim());
                 c.gridx = col++;
@@ -198,7 +198,8 @@ final class SongDetailsDialog extends JDialog {
                     result = new Widgets.Pill("Full combo", Theme.SUCCESS, 0);
                 } else {
                     int misses = score.missedNotes() + score.badCuts();
-                    result = new Widgets.Pill(Format.plural(misses, "miss", "misses"), Theme.WARNING, 0);
+                    // no missed notes or bad cuts, yet no full combo: a bomb or a wall broke the combo
+                    result = new Widgets.Pill(misses == 0 ? "Not full combo" : Format.plural(misses, "miss", "misses"), Theme.WARNING, 0);
                 }
                 if (score != null) {
                     result.setToolTipText("<html>Set " + Format.date(score.timeSet())
@@ -251,10 +252,17 @@ final class SongDetailsDialog extends JDialog {
                 dispose();
             });
             main.setEnabled(!ctx.state().busy() && ctx.state().songsDir() != null);
-            if (!main.isEnabled()) main.setToolTipText(ctx.state().busy() ? "Wait for the current job to finish" : "Choose a songs folder first");
+            if (!main.isEnabled()) main.setToolTipText(ctx.state().busy() ? "Wait for the running job to finish" : "Choose your songs folder first");
         }
         JButton close = Widgets.button("Close", null, this::dispose);
         getRootPane().setDefaultButton(close);
+        // focus the button, not the first selectable value (which would show a text cursor)
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowOpened(java.awt.event.WindowEvent e) {
+                close.requestFocusInWindow();
+            }
+        });
 
         JPanel bar = Widgets.transparent(new BorderLayout(px(SECTION), 0));
         bar.add(left, BorderLayout.WEST);

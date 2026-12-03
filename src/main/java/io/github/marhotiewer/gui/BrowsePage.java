@@ -13,7 +13,6 @@ import io.github.marhotiewer.SongFilter;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
-import javax.swing.JComponent;
 import com.formdev.flatlaf.util.SystemFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
@@ -52,7 +51,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -72,7 +70,15 @@ final class BrowsePage extends Page {
     private enum StatusFilter { ALL, MISSING, INSTALLED, PROBLEMS }
 
     private static final String[] COLUMNS = {"", "Song", "Mapper", "SS ★", "BL ★", "Difficulties", "BPM", "Length", "Ranked",
-            "Status", "Your acc", "Your PP"};
+            "Status", "Your acc", "Your pp"};
+    /** Header tooltips, by column; null for none. */
+    private static final String[] COLUMN_TIPS = {null, null, null,
+            "Star rating on ScoreSaber, of the hardest ranked difficulty",
+            "Star rating on BeatLeader, of the hardest ranked difficulty",
+            "The ranked difficulties: Easy, Normal, Hard, Expert and Expert+",
+            null, null, "When the map was ranked", "Whether the map is in your songs folder",
+            "Your best accuracy on the map, on any difficulty and either platform (the dot shows which)",
+            "Your score worth the most pp on the map, on any difficulty and either platform"};
     private static final int COVER = 0, SONG = 1, MAPPER = 2, SS = 3, BL = 4, DIFFS = 5, BPM = 6, LENGTH = 7, RANKED = 8,
             STATUS = 9, ACC = 10, PP = 11;
 
@@ -249,7 +255,7 @@ final class BrowsePage extends Page {
         });
         ((JSpinner.DefaultEditor) accSpinner.getEditor()).getTextField().setColumns(3);
         accSpinner.setMaximumSize(accSpinner.getPreferredSize());
-        accSpinner.setToolTipText("Only maps with a played difficulty below this accuracy (100 = no limit)");
+        accSpinner.setToolTipText("Only maps with a played difficulty below this accuracy (100 means no limit)");
         accSpinner.addChangeListener(e -> {
             double v = ((Number) accSpinner.getValue()).doubleValue();
             accLimit = v >= 100 ? 1 : v / 100;
@@ -392,7 +398,7 @@ final class BrowsePage extends Page {
         // never narrower than their content or header (the widest date, all five difficulty chips, an accuracy
         // with its FC tag), while all of them together still fit the default 1280-pixel window with
         // the score columns shown; the Song and Mapper columns give way first
-        int[] minimum = {64, 116, 64, 60, 60, 128, 40, 62, 104, 96, 96, 66};
+        int[] minimum = {64, 116, 64, 60, 60, 140, 40, 62, 104, 96, 96, 66};
         for (int i = 0; i < widths.length; i++) {
             TableColumn col = table.getColumnModel().getColumn(i);
             col.setPreferredWidth(px(widths[i]));
@@ -416,7 +422,10 @@ final class BrowsePage extends Page {
         // headers left aligned like the cells (asks the LaF's renderer each time, so theme switches keep working)
         TableCellRenderer leading = (t, v, sel, focus, row, col) -> {
             Component c = t.getTableHeader().getDefaultRenderer().getTableCellRendererComponent(t, v, sel, focus, row, col);
-            if (c instanceof JLabel l) l.setHorizontalAlignment(SwingConstants.LEADING);
+            if (c instanceof JLabel l) {
+                l.setHorizontalAlignment(SwingConstants.LEADING);
+                l.setToolTipText(COLUMN_TIPS[t.convertColumnIndexToModel(col)]);
+            }
             return c;
         };
         for (int i = 0; i < COLUMNS.length; i++) table.getColumnModel().getColumn(i).setHeaderRenderer(leading);
@@ -485,6 +494,11 @@ final class BrowsePage extends Page {
         downloadSelected.setEnabled(idle && folder && selectedMissing > 0);
         downloadShown.setText(shown == 0 ? "Nothing to download" : "Download " + Format.count(shown) + " shown");
         downloadShown.setEnabled(idle && folder && shown > 0);
+        String why = ctx.state().songsDir() == null ? "Choose your songs folder first"
+                : !ctx.state().libraryScanned() ? "Your songs folder has not been scanned yet"
+                : !idle ? "Wait for the running job to finish" : null;
+        downloadSelected.setToolTipText(why != null ? why : "Download the selected maps you don't have yet");
+        downloadShown.setToolTipText(why != null ? why : "Download every missing map in the list below");
         Widgets.restylePrimary(downloadShown);
         export.setEnabled(model.getRowCount() > 0);
     }
@@ -563,13 +577,8 @@ final class BrowsePage extends Page {
     }
 
     private void addToPlaylist(PlaylistFile p, List<RankedSong> songs) {
-        Set<Platform> platforms = switch (currentFilter().scope()) {
-            case SCORESABER, SCORESABER_ONLY -> EnumSet.of(Platform.SCORESABER);
-            case BEATLEADER, BEATLEADER_ONLY -> EnumSet.of(Platform.BEATLEADER);
-            default -> EnumSet.allOf(Platform.class);
-        };
         try {
-            int added = PlaylistFile.addSongs(p.path(), songs, platforms);
+            int added = PlaylistFile.addSongs(p.path(), songs, currentFilter().scope().platforms());
             ctx.log().info("Added " + Format.plural(added, "map", "maps") + " to the playlist \u201c" + p.title() + "\u201d");
             ctx.frame().toast(Toast.Kind.SUCCESS, "Added to " + p.title(), Format.plural(added, "map", "maps") + " added");
         } catch (IOException e) {
@@ -597,16 +606,10 @@ final class BrowsePage extends Page {
 
     private void exportPlaylist(List<RankedSong> songs, String title) {
         Path dir = ctx.controller().playlistsDir();
-        File file = chooseFile("Save playlist", dir, safeName(title) + ".bplist", "Beat Saber playlist", "bplist");
+        File file = chooseFile("Save playlist", dir, PlaylistsPage.safeName(title) + ".bplist", "Beat Saber playlist", "bplist");
         if (file == null) return;
-        SongFilter f = currentFilter();
-        Set<Platform> platforms = switch (f.scope()) {
-            case SCORESABER, SCORESABER_ONLY -> EnumSet.of(Platform.SCORESABER);
-            case BEATLEADER, BEATLEADER_ONLY -> EnumSet.of(Platform.BEATLEADER);
-            default -> EnumSet.allOf(Platform.class);
-        };
         try {
-            PlaylistWriter.write(file.toPath(), title, "Made with RankedScraper.", songs, platforms);
+            PlaylistWriter.write(file.toPath(), title, "Made with RankedScraper.", songs, currentFilter().scope().platforms());
             ctx.log().success("Saved a playlist of " + Format.plural(songs.size(), "map", "maps") + " to " + file);
             ctx.frame().toast(Toast.Kind.SUCCESS, "Playlist saved", file.getName() + " · " + Format.plural(songs.size(), "map", "maps"));
             ctx.playlists().refresh();
@@ -648,11 +651,6 @@ final class BrowsePage extends Page {
             return null;
         }
         return file;
-    }
-
-    private static String safeName(String s) {
-        String clean = s.replaceAll("[<>:\"/\\\\|?*\\p{Cntrl}]", "_").trim();
-        return clean.isEmpty() ? "playlist" : clean;
     }
 
     // ---------------------------------------------------------------- model and renderers

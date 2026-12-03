@@ -190,7 +190,7 @@ final class CoverCache {
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(song.coverUrl()))
                     .timeout(Duration.ofSeconds(20))
-                    .header("User-Agent", "RankedScraper/2.0")
+                    .header("User-Agent", io.github.marhotiewer.AppPaths.USER_AGENT)
                     .GET().build();
             HttpResponse<byte[]> response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() != 200 || response.body().length > MAX_COVER_BYTES) return null;

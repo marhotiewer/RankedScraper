@@ -147,8 +147,10 @@ final class OverviewPage extends Page {
         ctx.state().addListener(change -> {
             if (change != AppState.Change.SONGS && change != AppState.Change.LIBRARY && change != AppState.Change.STATUS) return;
             List<RankedSong> songs = ctx.state().songs().stream().filter(RankedSong::isRankedOnBoth).toList();
-            both.setText(ctx.state().hasSongs() ? Format.count(ctx.state().installedCount(songs)) + " / " + Format.count(songs.size()) : "–");
-            text.setText(ctx.state().hasSongs() ? "installed of the maps ranked on both platforms" : " ");
+            int have = ctx.state().installedCount(songs);
+            double hardest = songs.stream().mapToDouble(RankedSong::maxStars).max().orElse(0);
+            both.setText(songs.isEmpty() ? "–" : Format.count(have) + " / " + Format.count(songs.size()));
+            text.setText(songs.isEmpty() ? " " : Format.count(songs.size() - have) + " missing · hardest " + Format.stars(hardest) + " ★");
         });
         return Widgets.card("Ranked on both", null, wrap);
     }
@@ -224,7 +226,7 @@ final class OverviewPage extends Page {
 
         if (s.songsDir() == null) {
             libraryCount.setText("No folder");
-            libraryText.setText("Pick your CustomLevels folder");
+            libraryText.setText("Choose your songs folder to get started");
         } else {
             libraryCount.setText(s.libraryScanned() ? Format.plural(s.librarySize(), "song", "songs")
                     : s.busy() ? "Scanning…" : "Not scanned");
@@ -459,7 +461,7 @@ final class OverviewPage extends Page {
                 int fc = s.scores().fullCombos(platform);
                 scores.setText(Format.count(Math.round(profile.pp())) + " pp  ·  " + Format.accuracy(profile.averageRankedAccuracy())
                         + " average accuracy");
-                this.plays.setText(Format.plural(plays, "ranked play", "ranked plays") + "  ·  " + Format.count(fc) + " full combo");
+                this.plays.setText(Format.plural(plays, "ranked play", "ranked plays") + "  ·  " + Format.plural(fc, "full combo", "full combos"));
                 scores.setCursor(Cursor.getDefaultCursor());
             }
             if (songs.isEmpty()) {

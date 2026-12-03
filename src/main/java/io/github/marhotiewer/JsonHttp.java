@@ -31,7 +31,7 @@ final class JsonHttp {
     static final Duration MAX_RATE_LIMIT_WAIT = Duration.ofSeconds(90);
 
     /** How RankedScraper introduces itself to ScoreSaber, BeatLeader and BeatSaver. */
-    static final String USER_AGENT = "RankedScraper/2.0";
+    static final String USER_AGENT = AppPaths.USER_AGENT;
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

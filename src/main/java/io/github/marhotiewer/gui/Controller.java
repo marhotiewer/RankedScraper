@@ -159,8 +159,7 @@ final class Controller {
         run("Updating", () -> {
             Instant fetched = onUi(state::fetchedAt);
             boolean stale = fetched == null || fetched.plus(STALE_AFTER).isBefore(Instant.now());
-            if (stale) syncNow(); // also when nothing was ever synced
-
+            if (stale) syncNow(); // also when nothing was ever synced; it scans too
             else scanNow();
             List<RankedSong> missing = onUi(() -> state.missing(settings.downloadFilter()));
             if (missing.isEmpty()) {

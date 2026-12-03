@@ -76,6 +76,7 @@ final class DownloadsPage extends Page {
         cancel = Widgets.button("Cancel", Icons.of(Icons.Kind.CANCEL, 16), () -> ctx.controller().cancel());
         idleDownload = Widgets.primary("Download missing", Icons.of(Icons.Kind.DOWNLOAD, 16, Color.WHITE),
                 () -> ctx.controller().downloadMissing());
+        idleDownload.setToolTipText("Download every missing map that matches your download settings");
         retry = Widgets.button("Retry failed", Icons.of(Icons.Kind.SYNC, 16), () -> ctx.controller().retryFailed());
         clear = Widgets.flat("Clear", null, () -> ctx.state().clearHistory());
 
@@ -129,7 +130,7 @@ final class DownloadsPage extends Page {
         active.add(transfers, BorderLayout.CENTER);
 
         JLabel idleTitle = Widgets.heading("No downloads running");
-        JLabel idleText = Widgets.dim("Start one here, from the Overview, or pick maps on the Browse page.");
+        JLabel idleText = Widgets.dim("Start one here, from the Overview, or pick maps in Browse or Playlists.");
         JPanel idle = Widgets.transparent(new BorderLayout(px(SECTION), 0));
         idle.add(Widgets.column(4, idleTitle, idleText), BorderLayout.CENTER);
         idle.add(Widgets.row(GAP, retry, idleDownload), BorderLayout.EAST);
@@ -281,9 +282,9 @@ final class DownloadsPage extends Page {
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() != 2) return;
                 int i = history.locationToIndex(e.getPoint());
-                if (i >= 0 && history.getCellBounds(i, i).contains(e.getPoint())) {
-                    ctx.frame().showDetails(historyModel.get(i).song());
-                }
+                if (i < 0 || !history.getCellBounds(i, i).contains(e.getPoint())) return;
+                RankedSong song = historyModel.get(i).song();
+                if (ctx.state().song(song.hash()) != null) ctx.frame().showDetails(song); // details are for ranked maps
             }
         });
         problemsOnly.setFocusable(false);
@@ -316,7 +317,7 @@ final class DownloadsPage extends Page {
             if (!problemsOnly.isSelected() || problem) historyModel.addElement(r);
         }
         historyCount.setText(all.isEmpty() ? "" : Format.count(all.size() - problems) + " downloaded"
-                + (problems > 0 ? " · " + Format.count(problems) + " problems" : ""));
+                + (problems > 0 ? " · " + Format.plural(problems, "problem", "problems") : ""));
         clear.setEnabled(!all.isEmpty());
         ((CardLayout) historyBody.getLayout()).show(historyBody, historyModel.isEmpty() ? "empty" : "list");
     }
