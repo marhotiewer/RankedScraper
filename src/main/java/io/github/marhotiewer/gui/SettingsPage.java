@@ -134,6 +134,7 @@ final class SettingsPage extends Page {
         JButton autoPlaylists = Widgets.button("Automatic", null, () -> {
             ctx.settings().setPlaylistsDir(null);
             refreshFolders();
+            ctx.playlists().refresh();
         });
 
         Form f = new Form();
@@ -368,6 +369,7 @@ final class SettingsPage extends Page {
         if (chosen != null) {
             ctx.settings().setPlaylistsDir(chosen);
             refreshFolders();
+            ctx.playlists().refresh();
         }
     }
 

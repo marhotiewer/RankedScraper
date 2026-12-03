@@ -68,8 +68,8 @@ final class OverviewPage extends Page {
     OverviewPage(Ctx ctx) {
         super(ctx);
         refresh.setRepeats(false);
-        scoreSaber = new PlatformCard(Platform.SCORESABER, () -> ctx.frame().showPage(4));
-        beatLeader = new PlatformCard(Platform.BEATLEADER, () -> ctx.frame().showPage(4));
+        scoreSaber = new PlatformCard(Platform.SCORESABER, () -> ctx.frame().showPage(SettingsPage.class));
+        beatLeader = new PlatformCard(Platform.BEATLEADER, () -> ctx.frame().showPage(SettingsPage.class));
 
         heroPrimary = Widgets.primary("Download missing", Icons.of(Icons.Kind.DOWNLOAD, 16, Color.WHITE),
                 this::primaryAction);

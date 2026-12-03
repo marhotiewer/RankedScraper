@@ -7,6 +7,7 @@ import io.github.marhotiewer.Platform;
 import io.github.marhotiewer.PlayerApi;
 import io.github.marhotiewer.PlayerProfile;
 import io.github.marhotiewer.PlayerScore;
+import io.github.marhotiewer.PlaylistFile;
 import io.github.marhotiewer.PlaylistWriter;
 import io.github.marhotiewer.RankedListCache;
 import io.github.marhotiewer.RankedSong;
@@ -181,6 +182,22 @@ final class Controller {
 
     void retryFailed() {
         download(state.failed());
+    }
+
+    /** Downloads the playlist's maps that are not installed yet, ranked or not. */
+    void downloadPlaylist(PlaylistFile playlist) {
+        download(playlist.songs().stream().map(this::songFor).toList());
+    }
+
+    /**
+     * The ranked map for a playlist entry, or for a map that is not ranked, a stand-in made from
+     * what the playlist says about it (BeatSaver serves every map's cover by hash).
+     */
+    RankedSong songFor(PlaylistFile.Song s) {
+        RankedSong ranked = state.song(s.hash());
+        if (ranked != null) return ranked;
+        return new RankedSong(s.hash(), s.name(), "", "", s.mapper(), s.key(),
+                "https://cdn.beatsaver.com/" + s.hash() + ".jpg", 0, 0, 0, Set.of(), List.of());
     }
 
     // ---------------------------------------------------------------- accounts

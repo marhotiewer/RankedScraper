@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -46,31 +47,55 @@ public final class PlaylistWriter {
         HashCache.writeAtomically(file, toJson(title, description, songs, platforms));
     }
 
+    /**
+     * Writes a playlist made from a recipe: each map lists the difficulties the recipe chose, and
+     * the recipe is saved in the playlist, so it can be made again later ({@link PlaylistFile#recipe()}).
+     */
+    public static void write(Path file, String title, String description, List<PlaylistRecipe.Pick> picks,
+                             PlaylistRecipe recipe) throws IOException {
+        ObjectNode root = header(title, description, picks.size());
+        ArrayNode list = root.putArray("songs");
+        for (PlaylistRecipe.Pick p : picks) list.add(songJson(p.song(), p.difficulties()));
+        root.putObject("customData").set(PlaylistFile.RECIPE_FIELD, recipe.toJson());
+        HashCache.writeAtomically(file, JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(root));
+    }
+
     static byte[] toJson(String title, String description, Collection<RankedSong> songs, Set<Platform> platforms)
             throws IOException {
+        ObjectNode root = header(title, description, songs.size());
+        ArrayNode list = root.putArray("songs");
+        for (RankedSong song : songs) {
+            list.add(songJson(song, song.difficulties().stream().filter(d -> platforms.contains(d.platform())).toList()));
+        }
+        return JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(root);
+    }
+
+    private static ObjectNode header(String title, String description, int count) throws IOException {
         ObjectNode root = JSON.createObjectNode();
         root.put("playlistTitle", title);
         root.put("playlistAuthor", "RankedScraper");
         root.put("playlistDescription", description == null ? "" : description);
-        root.put("image", "data:image/png;base64," + Base64.getEncoder().encodeToString(cover(title, songs.size())));
-        ArrayNode list = root.putArray("songs");
-        for (RankedSong song : songs) {
-            ObjectNode o = list.addObject();
-            if (!song.key().isEmpty()) o.put("key", song.key());
-            o.put("hash", song.hash().toUpperCase(Locale.ROOT));
-            o.put("songName", song.name());
-            o.put("levelAuthorName", song.mapper());
-            Set<String> seen = new LinkedHashSet<>();
-            ArrayNode diffs = o.putArray("difficulties");
-            for (RankedDifficulty d : song.difficulties()) {
-                if (!platforms.contains(d.platform()) || d.difficulty().isEmpty()) continue;
-                if (!seen.add(d.characteristic() + "/" + d.difficulty())) continue; // ranked on both: once
-                ObjectNode od = diffs.addObject();
-                od.put("characteristic", d.characteristic());
-                od.put("name", d.playlistName());
-            }
+        root.put("image", "data:image/png;base64," + Base64.getEncoder().encodeToString(cover(title, count)));
+        return root;
+    }
+
+    /** One song entry; a difficulty ranked on both platforms is listed once. */
+    static ObjectNode songJson(RankedSong song, List<RankedDifficulty> difficulties) {
+        ObjectNode o = JSON.createObjectNode();
+        if (!song.key().isEmpty()) o.put("key", song.key());
+        o.put("hash", song.hash().toUpperCase(Locale.ROOT));
+        o.put("songName", song.name());
+        o.put("levelAuthorName", song.mapper());
+        Set<String> seen = new LinkedHashSet<>();
+        ArrayNode diffs = o.putArray("difficulties");
+        for (RankedDifficulty d : difficulties) {
+            if (d.difficulty().isEmpty()) continue;
+            if (!seen.add(d.characteristic() + "/" + d.difficulty())) continue; // ranked on both: once
+            ObjectNode od = diffs.addObject();
+            od.put("characteristic", d.characteristic());
+            od.put("name", d.playlistName());
         }
-        return JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(root);
+        return o;
     }
 
     /** A 256×256 PNG: a dark gradient tile with a star, the title and the song count. */
@@ -81,7 +106,10 @@ public final class PlaylistWriter {
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            g.setPaint(new GradientPaint(0, 0, new Color(0x2B1E5C), size, size, new Color(0x0E5A6B)));
+            // a color of its own per title, so playlists are easy to tell apart in game
+            float hue = (title.hashCode() & 0xFFFF) / 65535f;
+            g.setPaint(new GradientPaint(0, 0, Color.getHSBColor(hue, 0.62f, 0.38f), size, size,
+                    Color.getHSBColor((hue + 0.18f) % 1f, 0.75f, 0.42f)));
             g.fillRect(0, 0, size, size);
 
             g.setColor(new Color(255, 255, 255, 28));

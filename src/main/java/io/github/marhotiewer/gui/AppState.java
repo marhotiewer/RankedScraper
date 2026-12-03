@@ -175,6 +175,10 @@ final class AppState {
         return installed.containsKey(s.hash());
     }
 
+    boolean isInstalled(String hash) {
+        return installed.containsKey(hash);
+    }
+
     Path folderOf(RankedSong s) {
         return installed.get(s.hash());
     }
@@ -256,10 +260,14 @@ final class AppState {
         fire(Change.DOWNLOADS);
     }
 
-    /** Songs whose last download failed (not "not found": retrying those will not help). */
+    /**
+     * Songs whose last download failed (not "not found": retrying those will not help), including
+     * maps from playlists that are not ranked.
+     */
     List<RankedSong> failed() {
         Map<String, RankedSong> result = new LinkedHashMap<>();
         for (RankedSong s : songs) if (status(s) == Status.FAILED) result.put(s.hash(), s);
+        for (DownloadRecord r : history) if (status(r.song()) == Status.FAILED) result.putIfAbsent(r.song().hash(), r.song());
         return new ArrayList<>(result.values());
     }
 

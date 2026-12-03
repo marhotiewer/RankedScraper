@@ -32,6 +32,12 @@ final class Format {
         return stars > 0 ? String.format(Locale.ROOT, "%.2f", stars) : "–";
     }
 
+    /** 7 → "7", 7.5 → "7.5", 7.25 → "7.25": at most two decimals, no trailing zeros. */
+    static String number(double v) {
+        String s = String.format(Locale.ROOT, "%.2f", v);
+        return s.contains(".") ? s.replaceAll("0+$", "").replaceAll("\\.$", "") : s;
+    }
+
     /** 170 → "170", 172.5 → "172.5", 0 → "–" */
     static String bpm(double bpm) {
         if (bpm <= 0) return "–";

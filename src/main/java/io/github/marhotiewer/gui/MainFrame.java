@@ -54,6 +54,7 @@ final class MainFrame extends JFrame {
     private final ActivityLog log = new ActivityLog();
     private final Controller controller;
     private final CoverCache covers;
+    private final PlaylistLibrary playlists;
     private final Ctx ctx;
 
     private final List<Page> pages = new ArrayList<>();
@@ -82,7 +83,8 @@ final class MainFrame extends JFrame {
         toasts = new Toast.Host(getLayeredPane());
         controller = new Controller(state, settings, log, this::toast);
         covers = new CoverCache(state::folderOf);
-        ctx = new Ctx(state, settings, controller, covers, log, this);
+        playlists = new PlaylistLibrary(controller::playlistsDir);
+        ctx = new Ctx(state, settings, controller, covers, playlists, log, this);
 
         setIconImages(List.of(appIcon(16), appIcon(32), appIcon(64), appIcon(128)));
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
@@ -99,6 +101,7 @@ final class MainFrame extends JFrame {
 
         pages.add(new OverviewPage(ctx));
         pages.add(new BrowsePage(ctx));
+        pages.add(new PlaylistsPage(ctx));
         pages.add(new DownloadsPage(ctx));
         pages.add(new ActivityPage(ctx));
         pages.add(new SettingsPage(ctx));
@@ -117,6 +120,8 @@ final class MainFrame extends JFrame {
         state.addListener(change -> {
             refreshStatus();
             if (change == AppState.Change.JOB) updateTaskbar();
+            // another songs folder means another Playlists folder; a finished job may have written "All ranked"
+            if (change == AppState.Change.LIBRARY || (change == AppState.Change.JOB && state.job() == null)) playlists.refresh();
         });
 
         setMinimumSize(new Dimension(px(1000), px(640)));
@@ -188,6 +193,11 @@ final class MainFrame extends JFrame {
         pageSubtitle.setText(page.subtitle());
         for (NavItem n : navItems) n.repaint();
         page.shown();
+    }
+
+    /** Shows the page of this type. */
+    void showPage(Class<? extends Page> type) {
+        for (int i = 0; i < pages.size(); i++) if (type.isInstance(pages.get(i))) showPage(i);
     }
 
     void showDetails(RankedSong song) {
@@ -398,10 +408,11 @@ final class MainFrame extends JFrame {
             nav.setBorder(Theme.pad(MARGIN, 0, 0, 0));
             addNav(nav, 0, Icons.Kind.OVERVIEW, () -> 0);
             addNav(nav, 1, Icons.Kind.BROWSE, () -> 0);
-            addNav(nav, 2, Icons.Kind.DOWNLOAD, () -> state.batch() != null
+            addNav(nav, 2, Icons.Kind.PLAYLIST, () -> 0);
+            addNav(nav, 3, Icons.Kind.DOWNLOAD, () -> state.batch() != null
                     ? state.batch().total() - state.batchDone() : 0);
-            addNav(nav, 3, Icons.Kind.ACTIVITY, () -> 0);
-            addNav(nav, 4, Icons.Kind.SETTINGS, () -> 0);
+            addNav(nav, 4, Icons.Kind.ACTIVITY, () -> 0);
+            addNav(nav, 5, Icons.Kind.SETTINGS, () -> 0);
 
             // folder card and theme switch share the sidebar's width, so their edges line up
             JPanel bottom = Widgets.transparent(new BorderLayout(0, px(GAP)));

@@ -2,6 +2,7 @@ package io.github.marhotiewer.gui;
 
 import io.github.marhotiewer.CsvExporter;
 import io.github.marhotiewer.Platform;
+import io.github.marhotiewer.PlaylistFile;
 import io.github.marhotiewer.PlaylistWriter;
 import io.github.marhotiewer.RankedDifficulty;
 import io.github.marhotiewer.RankedSong;
@@ -15,6 +16,7 @@ import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import com.formdev.flatlaf.util.SystemFileChooser;
 import javax.swing.JLabel;
+import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
@@ -419,11 +421,11 @@ final class BrowsePage extends Page {
         };
         for (int i = 0; i < COLUMNS.length; i++) table.getColumnModel().getColumn(i).setHeaderRenderer(leading);
         table.getColumnModel().getColumn(COVER).setCellRenderer(new CoverRenderer());
-        table.getColumnModel().getColumn(SONG).setCellRenderer(new SongRenderer());
+        table.getColumnModel().getColumn(SONG).setCellRenderer(new SongCells.SongRenderer());
         table.getColumnModel().getColumn(SS).setCellRenderer(new StarsRenderer(Platform.SCORESABER));
         table.getColumnModel().getColumn(BL).setCellRenderer(new StarsRenderer(Platform.BEATLEADER));
-        table.getColumnModel().getColumn(DIFFS).setCellRenderer(new DifficultyRenderer());
-        table.getColumnModel().getColumn(STATUS).setCellRenderer(new StatusRenderer());
+        table.getColumnModel().getColumn(DIFFS).setCellRenderer(new SongCells.DifficultyRenderer(v -> ((RankedSong) v).difficultyNames()));
+        table.getColumnModel().getColumn(STATUS).setCellRenderer(new SongCells.StatusRenderer());
         table.getColumnModel().getColumn(ACC).setCellRenderer(new ScoreRenderer(true));
         table.getColumnModel().getColumn(PP).setCellRenderer(new ScoreRenderer(false));
         accColumn = table.getColumnModel().getColumn(ACC);
@@ -520,6 +522,7 @@ final class BrowsePage extends Page {
             d.setEnabled(!ctx.state().busy() && ctx.state().songsDir() != null);
             menu.add(d);
         }
+        menu.add(addToPlaylistMenu(sel));
         menu.add(item(sel.size() == 1 ? "Save as playlist…" : "Save " + sel.size() + " as playlist…", Icons.Kind.PLAYLIST,
                 () -> exportPlaylist(sel, sel.size() == 1 ? first.displayName() : "Selection")));
         menu.addSeparator();
@@ -535,6 +538,44 @@ final class BrowsePage extends Page {
                     String.join("\n", sel.stream().map(RankedSong::hash).toList()), sel.size() + " hashes")));
         }
         menu.show(table, e.getX(), e.getY());
+    }
+
+    /** "Add to playlist" with every playlist in the Playlists folder. */
+    private JMenu addToPlaylistMenu(List<RankedSong> songs) {
+        JMenu menu = new JMenu(songs.size() == 1 ? "Add to playlist" : "Add " + songs.size() + " to playlist");
+        menu.setIcon(Icons.of(Icons.Kind.PLAYLIST, 16));
+        List<PlaylistFile> playlists = ctx.playlists().playlists();
+        if (playlists.isEmpty()) {
+            JMenuItem none = new JMenuItem(ctx.playlists().dir() == null ? "No Playlists folder" : "No playlists yet");
+            none.setEnabled(false);
+            menu.add(none);
+            return menu;
+        }
+        for (PlaylistFile p : playlists) {
+            Set<String> present = p.hashes();
+            long fresh = songs.stream().filter(s -> !present.contains(s.hash())).count();
+            JMenuItem item = new JMenuItem(p.title() + (fresh == 0 ? "  (already in it)" : ""));
+            item.setEnabled(fresh > 0);
+            item.addActionListener(e -> addToPlaylist(p, songs));
+            menu.add(item);
+        }
+        return menu;
+    }
+
+    private void addToPlaylist(PlaylistFile p, List<RankedSong> songs) {
+        Set<Platform> platforms = switch (currentFilter().scope()) {
+            case SCORESABER, SCORESABER_ONLY -> EnumSet.of(Platform.SCORESABER);
+            case BEATLEADER, BEATLEADER_ONLY -> EnumSet.of(Platform.BEATLEADER);
+            default -> EnumSet.allOf(Platform.class);
+        };
+        try {
+            int added = PlaylistFile.addSongs(p.path(), songs, platforms);
+            ctx.log().info("Added " + Format.plural(added, "map", "maps") + " to the playlist \u201c" + p.title() + "\u201d");
+            ctx.frame().toast(Toast.Kind.SUCCESS, "Added to " + p.title(), Format.plural(added, "map", "maps") + " added");
+        } catch (IOException e) {
+            ctx.frame().toast(Toast.Kind.ERROR, "Could not change the playlist", e.getMessage());
+        }
+        ctx.playlists().refresh();
     }
 
     private static JMenuItem item(String text, Icons.Kind icon, Runnable action) {
@@ -568,6 +609,7 @@ final class BrowsePage extends Page {
             PlaylistWriter.write(file.toPath(), title, "Made with RankedScraper.", songs, platforms);
             ctx.log().success("Saved a playlist of " + Format.plural(songs.size(), "map", "maps") + " to " + file);
             ctx.frame().toast(Toast.Kind.SUCCESS, "Playlist saved", file.getName() + " · " + Format.plural(songs.size(), "map", "maps"));
+            ctx.playlists().refresh();
         } catch (IOException e) {
             ctx.frame().toast(Toast.Kind.ERROR, "Could not save the playlist", e.getMessage());
         }
@@ -675,45 +717,7 @@ final class BrowsePage extends Page {
         }
     }
 
-    /** Base renderer: paints the selection like the LaF, with our own content on top. */
-    private abstract static class PaintedCell extends JComponent implements TableCellRenderer {
-        protected Object value;
-        protected boolean selected;
-        protected JTable table;
-        protected int row;
-
-        @Override
-        public Component getTableCellRendererComponent(JTable t, Object v, boolean isSelected, boolean focus, int row, int col) {
-            table = t;
-            value = v;
-            selected = isSelected;
-            this.row = row;
-            return this;
-        }
-
-        @Override
-        protected final void paintComponent(Graphics g) {
-            Graphics2D g2 = Theme.smooth((Graphics2D) g.create());
-            if (selected) {
-                g2.setColor(table.getSelectionBackground());
-                g2.fillRect(0, 0, getWidth(), getHeight());
-            }
-            paintCell(g2);
-            g2.dispose();
-        }
-
-        protected Color fg() {
-            return selected ? table.getSelectionForeground() : Theme.text();
-        }
-
-        protected Color dimFg() {
-            return selected ? Theme.withAlpha(table.getSelectionForeground(), 190) : Theme.dim();
-        }
-
-        abstract void paintCell(Graphics2D g);
-    }
-
-    private final class CoverRenderer extends PaintedCell {
+    private final class CoverRenderer extends SongCells.PaintedCell {
         @Override
         void paintCell(Graphics2D g) {
             RankedSong s = (RankedSong) value;
@@ -722,31 +726,7 @@ final class BrowsePage extends Page {
         }
     }
 
-    private static final class SongRenderer extends PaintedCell {
-        @Override
-        void paintCell(Graphics2D g) {
-            RankedSong s = (RankedSong) value;
-            int x = px(4);
-            int w = getWidth() - x - px(8);
-            g.setFont(Theme.font(Font.BOLD, 0));
-            FontMetrics fm = g.getFontMetrics();
-            int lineH = fm.getHeight();
-            g.setFont(Theme.font(Font.PLAIN, -1));
-            int line2H = g.getFontMetrics().getHeight();
-            int top = (getHeight() - lineH - line2H) / 2;
-
-            g.setFont(Theme.font(Font.BOLD, 0));
-            g.setColor(fg());
-            String name = s.displayName() + (s.subName().isEmpty() ? "" : " " + s.subName());
-            g.drawString(Theme.ellipsize(name, fm, w), x, top + fm.getAscent());
-            g.setFont(Theme.font(Font.PLAIN, -1));
-            fm = g.getFontMetrics();
-            g.setColor(dimFg());
-            g.drawString(Theme.ellipsize(s.artist().isEmpty() ? "–" : s.artist(), fm, w), x, top + lineH + fm.getAscent());
-        }
-    }
-
-    private static final class StarsRenderer extends PaintedCell {
+    private static final class StarsRenderer extends SongCells.PaintedCell {
         private final Platform platform;
 
         StarsRenderer(Platform platform) {
@@ -774,46 +754,11 @@ final class BrowsePage extends Page {
         }
     }
 
-    /** One colored chip per ranked difficulty: E N H X X+. */
-    private static final class DifficultyRenderer extends PaintedCell {
-        @Override
-        void paintCell(Graphics2D g) {
-            RankedSong s = (RankedSong) value;
-            g.setFont(Theme.font(Font.BOLD, -3));
-            FontMetrics fm = g.getFontMetrics();
-            int h = px(20);
-            int y = (getHeight() - h) / 2;
-            int x = px(4);
-            for (String d : RankedDifficulty.ORDER) {
-                String label = switch (d) {
-                    case "Easy" -> "E";
-                    case "Normal" -> "N";
-                    case "Hard" -> "H";
-                    case "Expert" -> "X";
-                    default -> "X+";
-                };
-                int w = Math.max(h, fm.stringWidth(label) + px(10));
-                if (x + w > getWidth()) break;
-                boolean has = s.difficultyNames().contains(d);
-                Color c = Theme.difficulty(d);
-                if (has) {
-                    g.setColor(Theme.withAlpha(c, Theme.isDark() ? 60 : 45));
-                    g.fillRoundRect(x, y, w, h, px(8), px(8));
-                    g.setColor(Theme.isDark() ? c : Theme.mix(c, Color.BLACK, 0.3));
-                } else {
-                    g.setColor(Theme.withAlpha(dimFg(), 60));
-                }
-                Theme.drawCentered(g, label, x, y, w, h);
-                x += w + px(4);
-            }
-        }
-    }
-
     /**
      * Your best accuracy (or pp) on the map, with a dot in the color of the platform the score is
      * from, and "FC" for a full combo. "–" when you have not played it.
      */
-    private final class ScoreRenderer extends PaintedCell {
+    private final class ScoreRenderer extends SongCells.PaintedCell {
         private final boolean accuracy;
 
         ScoreRenderer(boolean accuracy) {
@@ -848,18 +793,6 @@ final class BrowsePage extends Page {
                 int px0 = x + fm.stringWidth(text) + px(6);
                 if (px0 + w <= getWidth()) Widgets.Pill.paint(g, "FC", Theme.SUCCESS, px0, (getHeight() - h) / 2, w, h, f);
             }
-        }
-    }
-
-    private final class StatusRenderer extends PaintedCell {
-        @Override
-        void paintCell(Graphics2D g) {
-            AppState.Status st = (AppState.Status) value;
-            Color c = Theme.status(st);
-            Font f = Theme.font(Font.BOLD, -2);
-            int w = Widgets.Pill.width(st.label, getFontMetrics(f));
-            int h = px(22);
-            Widgets.Pill.paint(g, st.label, c, px(4), (getHeight() - h) / 2, Math.min(w, getWidth() - px(8)), h, f);
         }
     }
 

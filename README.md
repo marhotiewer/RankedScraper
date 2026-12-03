@@ -43,6 +43,19 @@ detected too and nothing is downloaded twice.
 - Download the selection or everything shown, or export it as a Beat Saber playlist (`.bplist`) or a CSV spreadsheet.
 - Right-click to open the folder, copy the `!bsr` request command or hash, or open the map on BeatSaver, ScoreSaber or BeatLeader.
 
+**Playlists**
+- Every playlist in your Beat Saber Playlists folder (and its subfolders), with its cover, songs, and what you have
+  installed or are missing, including maps that are not ranked.
+- Make a playlist from filters: platform, star range, missing or installed, and your scores (*Not played*,
+  *Not full combo*, *Unplayed difficulties*, *Accuracy below X %*), in the order you want and as many maps as you
+  want. A live preview shows the maps first. Only the difficulties you picked are highlighted in game: for
+  *Not full combo* exactly the ones you have not full combo'd.
+- **Download missing** gets just the maps in a playlist, so you don't have to download every ranked map.
+  Works without downloading anything first: link your account, make a playlist, download it.
+- Playlists made from filters remember them: **Update** makes the playlist again with your newest scores, and
+  *Filters…* changes them.
+- Rename, delete (to the Recycle Bin), import a `.bplist`, remove maps from a playlist, or add maps to one from Browse.
+
 **Your scores** (Settings → Accounts)
 - Link your ScoreSaber and BeatLeader accounts by searching your player name. Scores are public,
   so no password or login is needed. Each platform has its own account.
@@ -135,6 +148,8 @@ The engine is a set of small classes in `io.github.marhotiewer`, independent of 
 | `ScoreCache`                                 | save and load players' scores as JSON                                 | Jackson, `HashCache`                    |
 | `RankedListCache`                            | save and load a ranked list as JSON                                   | Jackson, `HashCache`                    |
 | `PlaylistWriter`                             | write a `.bplist` playlist with a generated cover                     | Jackson, `HashCache`                    |
+| `PlaylistFile`                               | read any `.bplist`; rename, add or remove songs, keeping other fields | Jackson, `PlaylistWriter`               |
+| `PlaylistRecipe`                             | pick maps and difficulties for a playlist by filters and your scores  | the ranked map model, `ScoreBook`       |
 | `CsvExporter`                                | write ranked maps as CSV                                              | `HashCache`                             |
 | `BeatSaberLocator`                           | find Beat Saber installs and their Playlists folder                   | nothing                                 |
 | `MapInfo`                                    | cover, BPM and difficulties from a map's `Info.dat`                   | Jackson                                 |
