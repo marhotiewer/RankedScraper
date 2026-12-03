@@ -5,7 +5,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 
 /**
- * Where the app keeps its own files (ranked list cache, hash cache, cover thumbnails):
+ * Where the app keeps its own files (settings, ranked list cache, hash cache, cover thumbnails):
  * {@code %APPDATA%\RankedScraper} on Windows, {@code ~/Library/Application Support/RankedScraper}
  * on macOS and {@code $XDG_DATA_HOME/RankedScraper} (default {@code ~/.local/share}) elsewhere.
  * The system property {@code rankedscraper.home} overrides it (used by tests).
@@ -47,6 +47,11 @@ public final class AppPaths {
 
     public static Path scoresFile() {
         return dataDir().resolve("player-scores.json");
+    }
+
+    /** The app's settings (folders, linked accounts, theme...). */
+    public static Path settingsFile() {
+        return dataDir().resolve("settings.json");
     }
 
     public static Path coverCacheDir() {

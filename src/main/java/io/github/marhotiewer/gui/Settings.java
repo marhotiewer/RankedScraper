@@ -1,17 +1,29 @@
 package io.github.marhotiewer.gui;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import io.github.marhotiewer.AppPaths;
+import io.github.marhotiewer.HashCache;
 import io.github.marhotiewer.Platform;
 import io.github.marhotiewer.SongBatchDownloader;
 import io.github.marhotiewer.SongFilter;
 
 import java.awt.Rectangle;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.Supplier;
+import java.util.prefs.BackingStoreException;
 import java.util.prefs.Preferences;
 
 /**
- * The user's GUI settings, stored with {@link Preferences} (the registry on Windows, a plist on
- * macOS, a file in the home folder on Linux). Reads and writes go straight to the store.
+ * The user's GUI settings, kept in {@code settings.json} in the app data folder, so deleting that
+ * folder resets the whole app. Reads come from memory; every change is written straight away.
+ * Settings of older versions, which lived in Java {@link Preferences} (the registry on Windows),
+ * are moved into the file the first time.
  */
 final class Settings {
 
@@ -34,7 +46,11 @@ final class Settings {
     /** Stars above this mean "no upper limit" in the star spinners. */
     static final double NO_MAX_STARS = 20;
 
-    private static final String SONGS_DIR = "songsDir"; // same key as version 1, so the folder carries over
+    private static final JsonMapper JSON = new JsonMapper();
+    /** Where versions before 2.1 kept the settings. */
+    private static final String LEGACY_NODE = "io/github/marhotiewer";
+
+    private static final String SONGS_DIR = "songsDir";
     private static final String PLAYLISTS_DIR = "playlistsDir";
     private static final String PARALLEL = "parallelDownloads";
     private static final String SCOPE = "downloadScope";
@@ -49,123 +65,211 @@ final class Settings {
     private static final String WINDOW = "window";
     private static final String MAXIMIZED = "maximized";
 
-    private final Preferences prefs;
+    private final Path file;
+    private final Map<String, String> values = new TreeMap<>();
 
     Settings() {
-        // the package of version 1, so existing settings are kept
-        this(Preferences.userRoot().node("io/github/marhotiewer"));
+        this(AppPaths.settingsFile(), Preferences::userRoot);
     }
 
-    Settings(Preferences prefs) {
-        this.prefs = prefs;
+    /** Settings in {@code file}; when it does not exist yet, older settings under {@code legacyRoot} are moved in. */
+    Settings(Path file, Supplier<Preferences> legacyRoot) {
+        this.file = file;
+        if (Files.exists(file)) {
+            try {
+                Map<String, String> read = JSON.readValue(file.toFile(), new TypeReference<>() { });
+                if (read != null) read.forEach((k, v) -> { if (k != null && v != null) values.put(k, v); });
+            } catch (IOException e) {
+                System.err.println("Could not read " + file + ", using default settings: " + e.getMessage());
+            }
+        } else if (legacyRoot != null) {
+            moveLegacy(legacyRoot.get());
+        }
+    }
+
+    private void moveLegacy(Preferences root) {
+        try {
+            if (root == null) return;
+            if (!root.nodeExists(LEGACY_NODE)) return;
+            Preferences node = root.node(LEGACY_NODE);
+            for (String key : node.keys()) {
+                String v = node.get(key, null);
+                if (v != null) values.put(key, v);
+            }
+            if (values.isEmpty()) return;
+            save(); // throws if the file can't be written, and then the old settings stay where they are
+            node.removeNode();
+            root.flush();
+            // drop the parent nodes too ("io/github") when nothing else uses them
+            for (String parent : new String[] {"io/github", "io"}) {
+                Preferences p = root.node(parent);
+                if (p.keys().length > 0 || p.childrenNames().length > 0) break;
+                p.removeNode();
+                root.flush(); // the next parent only sees the removal once it is written
+            }
+        } catch (BackingStoreException | IOException | IllegalStateException e) {
+            System.err.println("Could not move the old settings: " + e.getMessage());
+        }
+    }
+
+    private String get(String key, String fallback) {
+        return values.getOrDefault(key, fallback);
+    }
+
+    private boolean getBoolean(String key, boolean fallback) {
+        String v = values.get(key);
+        return v == null ? fallback : Boolean.parseBoolean(v);
+    }
+
+    private int getInt(String key, int fallback) {
+        try {
+            return Integer.parseInt(values.get(key));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private double getDouble(String key, double fallback) {
+        try {
+            String v = values.get(key);
+            return v == null ? fallback : Double.parseDouble(v);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private void put(String key, Object value) {
+        putAll(Map.of(key, String.valueOf(value)));
+    }
+
+    private void putAll(Map<String, String> changes) {
+        if (changes.entrySet().stream().allMatch(e -> e.getValue().equals(values.get(e.getKey())))) return;
+        values.putAll(changes);
+        trySave();
+    }
+
+    private void remove(String... keys) {
+        boolean changed = false;
+        for (String k : keys) changed |= values.remove(k) != null;
+        if (changed) trySave();
+    }
+
+    private void trySave() {
+        try {
+            save();
+        } catch (IOException e) {
+            System.err.println("Could not save the settings to " + file + ": " + e.getMessage());
+        }
+    }
+
+    private void save() throws IOException {
+        HashCache.writeAtomically(file, JSON.writerWithDefaultPrettyPrinter().writeValueAsBytes(values));
     }
 
     /** The songs folder, or null if none is set or it is not a valid path. */
     Path songsDir() {
-        return parsePath(prefs.get(SONGS_DIR, ""));
+        return parsePath(get(SONGS_DIR, ""));
     }
 
     void setSongsDir(Path dir) {
-        prefs.put(SONGS_DIR, dir == null ? "" : dir.toString());
+        put(SONGS_DIR, dir == null ? "" : dir.toString());
     }
 
     /** The Playlists folder, or null if none is chosen yet. */
     Path playlistsDir() {
-        return parsePath(prefs.get(PLAYLISTS_DIR, ""));
+        return parsePath(get(PLAYLISTS_DIR, ""));
     }
 
     void setPlaylistsDir(Path dir) {
-        prefs.put(PLAYLISTS_DIR, dir == null ? "" : dir.toString());
+        put(PLAYLISTS_DIR, dir == null ? "" : dir.toString());
     }
 
     int parallel() {
-        return Math.clamp(prefs.getInt(PARALLEL, SongBatchDownloader.DEFAULT_PARALLEL), 1, SongBatchDownloader.MAX_PARALLEL);
+        return Math.clamp(getInt(PARALLEL, SongBatchDownloader.DEFAULT_PARALLEL), 1, SongBatchDownloader.MAX_PARALLEL);
     }
 
     void setParallel(int n) {
-        prefs.putInt(PARALLEL, Math.clamp(n, 1, SongBatchDownloader.MAX_PARALLEL));
+        put(PARALLEL, Math.clamp(n, 1, SongBatchDownloader.MAX_PARALLEL));
     }
 
     /** Which ranked maps "Download missing" downloads. */
     SongFilter downloadFilter() {
         SongFilter.Scope scope;
         try {
-            scope = SongFilter.Scope.valueOf(prefs.get(SCOPE, SongFilter.Scope.ANY.name()));
+            scope = SongFilter.Scope.valueOf(get(SCOPE, SongFilter.Scope.ANY.name()));
         } catch (IllegalArgumentException e) {
             scope = SongFilter.Scope.ANY;
         }
-        double min = prefs.getDouble(MIN_STARS, 0);
-        double max = prefs.getDouble(MAX_STARS, NO_MAX_STARS);
+        double min = getDouble(MIN_STARS, 0);
+        double max = getDouble(MAX_STARS, NO_MAX_STARS);
         return new SongFilter("", scope, min, max >= NO_MAX_STARS ? Double.POSITIVE_INFINITY : max);
     }
 
     void setDownloadFilter(SongFilter.Scope scope, double minStars, double maxStars) {
-        prefs.put(SCOPE, scope.name());
-        prefs.putDouble(MIN_STARS, Math.max(0, minStars));
-        prefs.putDouble(MAX_STARS, Math.min(NO_MAX_STARS, maxStars));
+        putAll(Map.of(SCOPE, scope.name(),
+                MIN_STARS, String.valueOf(Math.max(0, minStars)),
+                MAX_STARS, String.valueOf(Math.min(NO_MAX_STARS, maxStars))));
     }
 
     Theme theme() {
         try {
-            return Theme.valueOf(prefs.get(THEME, Theme.DARK.name()));
+            return Theme.valueOf(get(THEME, Theme.DARK.name()));
         } catch (IllegalArgumentException e) {
             return Theme.DARK;
         }
     }
 
     void setTheme(Theme theme) {
-        prefs.put(THEME, theme.name());
+        put(THEME, theme.name());
     }
 
     Accent accent() {
         try {
-            return Accent.valueOf(prefs.get(ACCENT, Accent.VIOLET.name()));
+            return Accent.valueOf(get(ACCENT, Accent.VIOLET.name()));
         } catch (IllegalArgumentException e) {
             return Accent.VIOLET;
         }
     }
 
     void setAccent(Accent accent) {
-        prefs.put(ACCENT, accent.name());
+        put(ACCENT, accent.name());
     }
 
     /** Sync at startup when the saved list is older than 12 hours. */
     boolean autoSync() {
-        return prefs.getBoolean(AUTO_SYNC, false);
+        return getBoolean(AUTO_SYNC, false);
     }
 
     void setAutoSync(boolean on) {
-        prefs.putBoolean(AUTO_SYNC, on);
+        put(AUTO_SYNC, on);
     }
 
     /** Keep a playlist of every ranked map up to date in the Playlists folder. */
     boolean autoPlaylist() {
-        return prefs.getBoolean(AUTO_PLAYLIST, false);
+        return getBoolean(AUTO_PLAYLIST, false);
     }
 
     void setAutoPlaylist(boolean on) {
-        prefs.putBoolean(AUTO_PLAYLIST, on);
+        put(AUTO_PLAYLIST, on);
     }
 
     /** The linked player id on this platform, or null. */
     String playerId(Platform platform) {
-        String id = prefs.get(PLAYER + platform.name(), "");
+        String id = get(PLAYER + platform.name(), "");
         return id.isBlank() ? null : id;
     }
 
     /** The linked player's name as last seen ("" if none). */
     String playerName(Platform platform) {
-        return prefs.get(PLAYER_NAME + platform.name(), "");
+        return get(PLAYER_NAME + platform.name(), "");
     }
 
     /** Links a player, or unlinks with null. */
     void setPlayer(Platform platform, String id, String name) {
         if (id == null || id.isBlank()) {
-            prefs.remove(PLAYER + platform.name());
-            prefs.remove(PLAYER_NAME + platform.name());
+            remove(PLAYER + platform.name(), PLAYER_NAME + platform.name());
         } else {
-            prefs.put(PLAYER + platform.name(), id);
-            prefs.put(PLAYER_NAME + platform.name(), name == null ? "" : name);
+            putAll(Map.of(PLAYER + platform.name(), id, PLAYER_NAME + platform.name(), name == null ? "" : name));
         }
     }
 
@@ -178,7 +282,7 @@ final class Settings {
 
     /** The last window bounds (unscaled screen pixels), or null. */
     Rectangle windowBounds() {
-        String[] p = prefs.get(WINDOW, "").split(",");
+        String[] p = get(WINDOW, "").split(",");
         if (p.length != 4) return null;
         try {
             Rectangle r = new Rectangle(Integer.parseInt(p[0]), Integer.parseInt(p[1]),
@@ -190,12 +294,12 @@ final class Settings {
     }
 
     void setWindowBounds(Rectangle r, boolean maximized) {
-        prefs.put(WINDOW, r.x + "," + r.y + "," + r.width + "," + r.height);
-        prefs.putBoolean(MAXIMIZED, maximized);
+        putAll(Map.of(WINDOW, r.x + "," + r.y + "," + r.width + "," + r.height,
+                MAXIMIZED, String.valueOf(maximized)));
     }
 
     boolean maximized() {
-        return prefs.getBoolean(MAXIMIZED, false);
+        return getBoolean(MAXIMIZED, false);
     }
 
     static Path parsePath(String text) {

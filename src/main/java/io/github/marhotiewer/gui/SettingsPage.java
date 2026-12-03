@@ -337,7 +337,7 @@ final class SettingsPage extends Page {
         rescan.setToolTipText("Read every song folder again from scratch. Use this if maps show the wrong status.");
 
         Form f = new Form();
-        f.row("Data folder", Widgets.row(GAP, path, open), "The saved ranked list and scores, the hash cache and cover thumbnails.");
+        f.row("Data folder", Widgets.row(GAP, path, open), "Your settings, the saved ranked list and scores, and caches. Delete it to reset the app.");
         f.row("", Widgets.row(GAP, clearCovers, rescan, coverUsage), null);
         return Widgets.card("App data", null, f.panel);
     }

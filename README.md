@@ -105,9 +105,11 @@ right-click the jar, choose *Open with* and pick `javaw.exe` in your Java 21's `
 2. Press **Sync** to fetch the ranked lists (about half a minute), or **Update all** to sync
    and download everything missing in one go.
 
-Your settings are remembered. The app's own data (saved ranked list, hash cache, cover
-thumbnails) lives in `%APPDATA%\RankedScraper` on Windows, `~/Library/Application Support/RankedScraper`
-on macOS and `~/.local/share/RankedScraper` on Linux. Settings → *App data* opens it.
+Everything the app keeps (settings, saved ranked list and scores, hash cache, cover
+thumbnails) lives in one folder: `%APPDATA%\RankedScraper` on Windows,
+`~/Library/Application Support/RankedScraper` on macOS and `~/.local/share/RankedScraper` on
+Linux. Settings → *App data* opens it. Delete the folder to reset the app; your songs and
+playlists are not in it.
 
 ## Speed and politeness
 
