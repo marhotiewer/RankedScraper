@@ -87,6 +87,7 @@ final class SettingsPage extends Page {
 
         add(Widgets.scroll(column), BorderLayout.CENTER);
 
+        ctx.playlists().addListener(this::refreshFolders);
         ctx.state().addListener(change -> {
             switch (change) {
                 case LIBRARY -> refreshFolders();
@@ -129,18 +130,13 @@ final class SettingsPage extends Page {
         songsField.setEditable(false);
         songsField.putClientProperty("JTextField.placeholderText", "Not chosen yet");
         playlistsField.setEditable(false);
-        playlistsField.putClientProperty("JTextField.placeholderText", "Next to your songs folder");
-        JButton browsePlaylists = Widgets.button("Browse…", Icons.of(Icons.Kind.FOLDER, 16), this::choosePlaylists);
-        JButton autoPlaylists = Widgets.button("Automatic", null, () -> {
-            ctx.settings().setPlaylistsDir(null);
-            refreshFolders();
-            ctx.playlists().refresh();
-        });
+        playlistsField.putClientProperty("JTextField.placeholderText", "Not chosen yet");
+        JButton browsePlaylists = Widgets.button("Browse…", Icons.of(Icons.Kind.FOLDER, 16), () -> ctx.frame().choosePlaylistsFolder());
 
         Form f = new Form();
         f.row("Songs folder", Widgets.row(GAP, songsField, browseSongs, detect),
-                "Usually Beat Saber_Data/CustomLevels inside your Beat Saber folder.");
-        f.row("Playlists folder", Widgets.row(GAP, playlistsField, browsePlaylists, autoPlaylists), null);
+                "Usually Beat Saber_Data/CustomLevels. Find Beat Saber sets both folders for you.");
+        f.row("Playlists folder", Widgets.row(GAP, playlistsField, browsePlaylists), null);
         f.hint(playlistsHint);
         return Widgets.card("Library", null, f.panel);
     }
@@ -280,7 +276,7 @@ final class SettingsPage extends Page {
             s.setAutoPlaylist(autoPlaylist.isSelected());
             if (autoPlaylist.isSelected() && ctx.controller().playlistsDir() == null) {
                 ctx.frame().toast(Toast.Kind.WARNING, "No Playlists folder",
-                        "Choose a Playlists folder above; your songs folder is not inside a Beat Saber install.");
+                        "Choose your Playlists folder in the Library section above.");
             }
         });
         JPanel body = Widgets.column(GAP, autoSync, autoPlaylist,
@@ -355,29 +351,19 @@ final class SettingsPage extends Page {
     private void refreshFolders() {
         Path songs = ctx.state().songsDir();
         songsField.setText(songs == null ? "" : songs.toString());
-        Path chosen = ctx.settings().playlistsDir();
-        playlistsField.setText(chosen == null ? "" : chosen.toString());
-        Path effective = ctx.controller().playlistsDir();
-        playlistsHint.setText(effective == null
-                ? "No Playlists folder: your songs folder is not inside a Beat Saber install. Choose one to use playlists."
-                : (chosen == null ? "Automatic: " : "Playlists are saved to ") + effective);
+        Path playlists = ctx.controller().playlistsDir();
+        playlistsField.setText(playlists == null ? "" : playlists.toString());
+        playlistsHint.setText(playlists == null
+                ? "Choose the Playlists folder of your Beat Saber install (next to Beat Saber_Data) to use playlists."
+                : "Usually the Playlists folder inside your Beat Saber folder.");
         updateDownloadSummary();
-    }
-
-    private void choosePlaylists() {
-        Path chosen = MainFrame.chooseFolder(ctx.frame(), "Choose your Playlists folder", ctx.controller().playlistsDir());
-        if (chosen != null) {
-            ctx.settings().setPlaylistsDir(chosen);
-            refreshFolders();
-            ctx.playlists().refresh();
-        }
     }
 
     private void detect() {
         List<Path> found = BeatSaberLocator.findSongFolders();
         if (found.isEmpty()) {
             ctx.frame().toast(Toast.Kind.WARNING, "Beat Saber not found",
-                    "No Steam or Oculus install was found. Choose your CustomLevels folder with Browse.");
+                    "No Steam or Oculus install was found. Choose your songs and Playlists folders with Browse.");
             return;
         }
         Path pick = found.getFirst();
@@ -387,8 +373,12 @@ final class SettingsPage extends Page {
             if (choice == null) return;
             pick = (Path) choice;
         }
-        ctx.controller().setSongsDir(pick);
-        ctx.frame().toast(Toast.Kind.SUCCESS, "Beat Saber found", pick.toString());
+        Path playlists = ctx.controller().useInstall(pick);
+        refreshFolders();
+        ctx.playlists().refresh();
+        ctx.frame().toast(Toast.Kind.SUCCESS, "Beat Saber found", playlists != null
+                ? "Using its songs and Playlists folders: " + playlists.getParent()
+                : "Using " + pick + ". Choose your Playlists folder with Browse.");
     }
 
     /** No margin around a check box, so its box lines up with the text above it. */

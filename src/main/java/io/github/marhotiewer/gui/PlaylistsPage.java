@@ -345,9 +345,9 @@ final class PlaylistsPage extends Page {
         }
 
         if (library.dir() == null) {
-            showEmpty("No Playlists folder", "Playlists live in the Playlists folder of your Beat Saber install. Choose your songs folder "
-                            + "(Beat Saber_Data/CustomLevels), or pick a Playlists folder in Settings.",
-                    Widgets.primary("Choose songs folder", Icons.of(Icons.Kind.FOLDER, 16, Color.WHITE), ctx.frame()::chooseSongsFolder),
+            showEmpty("Choose your Playlists folder", "Select the Playlists folder of your Beat Saber install, next to Beat Saber_Data. "
+                            + "Find Beat Saber in Settings can also set it for you.",
+                    Widgets.primary("Choose Playlists folder", Icons.of(Icons.Kind.FOLDER, 16, Color.WHITE), ctx.frame()::choosePlaylistsFolder),
                     Widgets.button("Open Settings", Icons.of(Icons.Kind.SETTINGS, 16), () -> ctx.frame().showPage(SettingsPage.class)));
             show(null);
             return;
@@ -491,7 +491,7 @@ final class PlaylistsPage extends Page {
     private void newPlaylist() {
         Path dir = ctx.controller().playlistsDir();
         if (dir == null) {
-            ctx.frame().toast(Toast.Kind.WARNING, "No Playlists folder", "Choose your songs folder, or a Playlists folder in Settings.");
+            ctx.frame().toast(Toast.Kind.WARNING, "No Playlists folder", "Choose your Playlists folder first.");
             return;
         }
         if (!ctx.state().hasSongs()) {
@@ -617,7 +617,7 @@ final class PlaylistsPage extends Page {
     private void importPlaylist() {
         Path dir = ctx.controller().playlistsDir();
         if (dir == null) {
-            ctx.frame().toast(Toast.Kind.WARNING, "No Playlists folder", "Choose your songs folder, or a Playlists folder in Settings.");
+            ctx.frame().toast(Toast.Kind.WARNING, "No Playlists folder", "Choose your Playlists folder first.");
             return;
         }
         SystemFileChooser chooser = new SystemFileChooser();

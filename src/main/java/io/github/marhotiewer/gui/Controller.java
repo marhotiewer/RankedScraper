@@ -90,9 +90,11 @@ final class Controller {
         } else {
             List<Path> found = BeatSaberLocator.findSongFolders();
             if (!found.isEmpty()) {
-                state.setSongsDir(found.getFirst());
-                settings.setSongsDir(found.getFirst());
-                log.info("Found Beat Saber at " + found.getFirst());
+                Path songs = found.getFirst();
+                state.setSongsDir(songs);
+                settings.setSongsDir(songs);
+                if (settings.playlistsDir() == null) settings.setPlaylistsDir(BeatSaberLocator.playlistsDirFor(songs));
+                log.info("Found Beat Saber at " + songs);
             }
         }
         run("Loading", () -> {
@@ -246,10 +248,25 @@ final class Controller {
         if (!busy()) scan();
     }
 
-    /** The Playlists folder: the user's choice, or the one next to the songs folder. */
+    /** The Playlists folder the user chose (or Find Beat Saber set), or null if there is none yet. */
     Path playlistsDir() {
-        Path chosen = settings.playlistsDir();
-        return chosen != null ? chosen : BeatSaberLocator.playlistsDirFor(state.songsDir());
+        return settings.playlistsDir();
+    }
+
+    /**
+     * Uses a Beat Saber install found by {@link BeatSaberLocator}: its CustomLevels as the songs folder and
+     * its Playlists folder as the Playlists folder.
+     *
+     * @return the Playlists folder now in use, or null if the songs folder is not inside a game install
+     */
+    Path useInstall(Path songsDir) {
+        Path playlists = BeatSaberLocator.playlistsDirFor(songsDir);
+        if (playlists != null) {
+            settings.setPlaylistsDir(playlists);
+            log.info("Playlists folder: " + playlists);
+        }
+        setSongsDir(songsDir);
+        return playlists;
     }
 
     void forgetHashes() {

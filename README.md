@@ -46,6 +46,7 @@ detected too and nothing is downloaded twice.
 **Playlists**
 - Every playlist in your Beat Saber Playlists folder (and its subfolders), with its cover, songs, and what you have
   installed or are missing, including maps that are not ranked.
+  Choose the Playlists folder once, or let *Find Beat Saber* in Settings set it along with your songs folder.
 - Make a playlist from filters: platform, star range, missing or installed, and your scores (*Not played*,
   *Not full combo*, *Unplayed difficulties*, *Accuracy below X %*), in the order you want and as many maps as you
   want. A live preview shows the maps first. Only the difficulties you picked are highlighted in game: for
@@ -73,7 +74,7 @@ detected too and nothing is downloaded twice.
 **And more**
 - **Update all** in one click: syncs the ranked lists when they are older than 12 hours, scans your folder and downloads what's missing.
 - Choose which maps *Download missing* gets: by platform (e.g. only ScoreSaber, or only maps ranked on both) and star range.
-- Finds your Beat Saber install automatically (Steam, every Steam library, and Oculus/Meta).
+- Finds your Beat Saber install (Steam, every Steam library, and Oculus/Meta) and uses its songs and Playlists folders.
 - Optionally keeps an *All ranked* playlist up to date in your Playlists folder.
 - Opens instantly: the last synced list is saved, and folder hashes are cached, so a rescan only hashes folders that changed.
 - Activity log of everything that happened, plus notifications and taskbar progress.

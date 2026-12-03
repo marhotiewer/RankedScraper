@@ -69,7 +69,7 @@ final class Settings {
         prefs.put(SONGS_DIR, dir == null ? "" : dir.toString());
     }
 
-    /** The playlists folder chosen by the user, or null for automatic. */
+    /** The Playlists folder, or null if none is chosen yet. */
     Path playlistsDir() {
         return parsePath(prefs.get(PLAYLISTS_DIR, ""));
     }

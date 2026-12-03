@@ -240,6 +240,15 @@ final class MainFrame extends JFrame {
         if (chosen != null) controller.setSongsDir(chosen);
     }
 
+    /** Lets the user pick the Playlists folder, then reads it. */
+    void choosePlaylistsFolder() {
+        Path chosen = chooseFolder(this, "Choose your Playlists folder", controller.playlistsDir());
+        if (chosen != null) {
+            settings.setPlaylistsDir(chosen);
+            playlists.refresh();
+        }
+    }
+
     /**
      * Shows the operating system's own folder picker (the modern Explorer dialog on Windows, Finder on
      * macOS, GTK on Linux). FlatLaf falls back to the Swing chooser where no native dialog is available.
