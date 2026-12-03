@@ -88,6 +88,8 @@ final class PlaylistsPage extends Page {
     private final JList<PlaylistFile> list = new JList<>(listModel);
     private final JLabel countLabel = Widgets.dim("");
     private final JButton newButton;
+    private final JButton importButton;
+    private final JButton folderButton;
 
     // details of the selected playlist
     private final CoverView cover = new CoverView();
@@ -121,9 +123,9 @@ final class PlaylistsPage extends Page {
 
         newButton = Widgets.primary("New playlist", Icons.of(Icons.Kind.PLAYLIST, 16, Color.WHITE), this::newPlaylist);
         newButton.setToolTipText("Make a playlist from filters, such as the maps you have not full combo'd");
-        JButton importButton = Widgets.button("Import…", Icons.of(Icons.Kind.DOWNLOAD, 16), this::importPlaylist);
+        importButton = Widgets.button("Import…", Icons.of(Icons.Kind.DOWNLOAD, 16), this::importPlaylist);
         importButton.setToolTipText("Copy a playlist file into your Playlists folder");
-        JButton folderButton = Widgets.button(SongActions.isMac() ? "Show in Finder" : "Open folder", Icons.of(Icons.Kind.FOLDER, 16), () -> {
+        folderButton = Widgets.button(SongActions.isMac() ? "Show in Finder" : "Open folder", Icons.of(Icons.Kind.FOLDER, 16), () -> {
             if (library.dir() != null) SongActions.openFolder(ctx, library.dir());
         });
         JButton refreshButton = Widgets.button("Refresh", Icons.of(Icons.Kind.SYNC, 16), library::refresh);
@@ -315,6 +317,8 @@ final class PlaylistsPage extends Page {
         }
         fillList();
         Path dir = library.dir();
+        for (JButton b : new JButton[]{newButton, importButton, folderButton}) b.setEnabled(dir != null);
+        Widgets.restylePrimary(newButton);
         int unreadable = library.unreadable().size();
         countLabel.setText(dir == null ? "No Playlists folder"
                 : Format.plural(library.playlists().size(), "playlist", "playlists") + " in " + dir
@@ -415,11 +419,15 @@ final class PlaylistsPage extends Page {
         Path parent = p.path().getParent();
         String where = dir != null && parent != null && !parent.equals(dir) ? dir.relativize(parent) + File.separator + file : file;
         meta.setText((p.author().isEmpty() ? "" : "By " + p.author() + "  ·  ") + where + "  ·  changed " + Format.date(p.modified() / 1000));
-        description.setText(p.description().isEmpty() ? "" : "<html><div style='width:" + px(440) + "px'>"
-                + escape(shorten(p.description(), 220)) + "</div></html>");
-        description.setVisible(!p.description().isEmpty());
+        // a description generated from the filters says nothing the filters line does not
+        boolean ownWords = !p.description().isEmpty() && !(p.hasRecipe() && p.description().startsWith(p.recipe().describe()));
+        description.setText(ownWords ? "<html><div style='width:" + px(440) + "px'>" + escape(shorten(p.description(), 220)) + "</div></html>" : "");
+        description.setVisible(ownWords);
         filters.setVisible(p.hasRecipe());
-        if (p.hasRecipe()) filters.setText("Made from filters: " + p.recipe().describe() + ", " + p.recipe().order().toString().toLowerCase(Locale.ROOT));
+        if (p.hasRecipe()) {
+            filters.setText("Made from filters: " + p.recipe().describe());
+            filters.setToolTipText(p.recipe().describe() + ", " + p.recipe().order().toString().toLowerCase(Locale.ROOT));
+        }
         cover.image = library.cover(p);
         cover.seed = p.title();
         cover.repaint();
@@ -835,9 +843,14 @@ final class PlaylistsPage extends Page {
         return rows;
     }
 
-    /** The ranked difficulties the playlist highlights, or all ranked ones if it highlights none. */
-    private static List<RankedDifficulty> highlighted(Row r) {
-        List<RankedDifficulty> all = r.song().difficulties();
+    /**
+     * The ranked difficulties the playlist highlights, or all ranked ones if it highlights none. For a
+     * playlist made from filters, only those on its platforms (a ScoreSaber playlist shows ScoreSaber stars).
+     */
+    private List<RankedDifficulty> highlighted(Row r) {
+        PlaylistFile p = shown;
+        List<RankedDifficulty> all = r.song().difficulties().stream()
+                .filter(d -> p == null || !p.hasRecipe() || p.recipe().scope().counts(d.platform())).toList();
         if (r.entry().difficulties().isEmpty()) return all;
         List<RankedDifficulty> out = new ArrayList<>();
         for (RankedDifficulty d : all) {

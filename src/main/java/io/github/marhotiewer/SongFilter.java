@@ -51,7 +51,7 @@ public record SongFilter(String query, Scope scope, double minStars, double maxS
         }
 
         /** Whether stars of this platform count for the star range. */
-        boolean counts(Platform p) {
+        public boolean counts(Platform p) {
             return switch (this) {
                 case SCORESABER, SCORESABER_ONLY -> p == Platform.SCORESABER;
                 case BEATLEADER, BEATLEADER_ONLY -> p == Platform.BEATLEADER;
